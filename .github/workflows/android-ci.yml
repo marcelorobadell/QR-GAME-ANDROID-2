@@ -1,6 +1,7 @@
 name: QR Cash Game Android CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main, develop ]
   pull_request:
@@ -39,8 +40,31 @@ jobs:
       - name: Run Full Unit & Robolectric Test Suite
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
+      - name: Restore persistent Debug signing key
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$DEBUG_KEYSTORE_BASE64" ]]; then
+            echo "::error::Configure the repository secret DEBUG_KEYSTORE_BASE64 with the original AI Studio debug.keystore (see docs/17 - BUILD DEBUG CI.md)."
+            exit 1
+          fi
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+
       - name: Assemble Debug APK
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Verify Debug APK signature
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Test Report on Failure or Completion
         if: always()
@@ -48,9 +72,13 @@ jobs:
         with:
           name: unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: ignore
+          if-no-files-found: error
 
+      - name: Remove restored signing key
+        if: always()
+        run: rm -f debug.keystore
       - name: Upload Debug APK
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
