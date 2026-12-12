@@ -166,7 +166,7 @@ class AdMobAndRewardsStoreTest {
 
     val store = StoreCatalogResponseDto(
       usdUnitMicros = 12_000_000L,
-      isDemoPricing = true,
+      isDemoPricing = false,
       items = listOf(
         StoreProductDto("str-1", "Tema Gold", "Desc", "THEME", 2_000_000L, "#FFC857", false),
       ),

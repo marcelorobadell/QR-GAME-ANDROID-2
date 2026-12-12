@@ -744,14 +744,13 @@ class DemoEcosystemRepository {
             benefitBadge = "Moldura Especial",
           ),
         ),
-        // Preços demonstrativos em micros de U$-D (1 U$-D = 1.000.000 micros),
-        // aguardando aprovação definitiva da gestão do produto.
+        // Preços oficiais v1.0 confirmados em micros de U$-D (1 U$-D = 1.000.000 micros).
         storeProducts = listOf(
-          StoreProduct("str-1", "Tema Obsidian Gold", "Acentos dourados de alto contraste", StoreCategory.THEME, 2_000_000L, false, 0xFFFFC857, isDemoPrice = true),
-          StoreProduct("str-2", "Moldura Prisma Ciano", "Aura luminosa ao redor do avatar", StoreCategory.FRAME, 1_500_000L, true, 0xFF00D9FF, isDemoPrice = true),
-          StoreProduct("str-3", "Emblema Titã Cyber", "Distintivo animado de perfil", StoreCategory.EMBLEM, 3_000_000L, false, 0xFF7938F2, isDemoPrice = true),
-          StoreProduct("str-4", "Efeito Chuva de Moedas", "Animação extra na recompensa", StoreCategory.EFFECT, 4_000_000L, false, 0xFF00E6A0, isDemoPrice = true),
-          StoreProduct("str-5", "Analítica Avançada", "Comparativo mensal estendido", StoreCategory.FEATURE, 5_000_000L, false, 0xFF4268FF, isDemoPrice = true),
+          StoreProduct("str-1", "Tema Obsidian Gold", "Acentos dourados de alto contraste", StoreCategory.THEME, 2_000_000L, false, 0xFFFFC857, isDemoPrice = false),
+          StoreProduct("str-2", "Moldura Prisma Ciano", "Aura luminosa ao redor do avatar", StoreCategory.FRAME, 1_500_000L, true, 0xFF00D9FF, isDemoPrice = false),
+          StoreProduct("str-3", "Emblema Titã Cyber", "Distintivo animado de perfil", StoreCategory.EMBLEM, 3_000_000L, false, 0xFF7938F2, isDemoPrice = false),
+          StoreProduct("str-4", "Efeito Chuva de Moedas", "Animação extra na recompensa", StoreCategory.EFFECT, 4_000_000L, false, 0xFF00E6A0, isDemoPrice = false),
+          StoreProduct("str-5", "Analítica Avançada", "Comparativo mensal estendido", StoreCategory.FEATURE, 5_000_000L, false, 0xFF4268FF, isDemoPrice = false),
         ),
         notifications = listOf(
           NotificationItem("not-1", "NFC-e Validada", "Supermercado Horizonte gerou +5.690 QR-COIN.", "Economia", "Há 22 min", true),

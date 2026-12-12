@@ -28,6 +28,6 @@ DDL SQL criado para implantação na VPS (ainda não provisionado em servidor at
 - `store_products` e `user_store_unlocks`: vitrine `QR Store` precificada em `price_usd_micros` (exclusivamente **`U$-D`**) e inventário idempotente de compras internas.
 - `fraud_signals`: registro auditável de tentativas de autoindicação, colisão de `device_fingerprint_hash` e desvios SSV.
 
-## 4. Configuração Modular AdMob, Catálogo Demonstrativo e Migração de Alinhamento (`000004` e `000005`)
-- `2026_12_11_000004_seed_rewards_store_and_admob_config.sql`: semeia `ad_placement_configs` (6 formatos com `reward_unit = 'QR_XP'`), `reward_offers` (`rew-1`..`rew-3`) e `store_products` (`str-1`..`str-5`) com preços demonstrativos em `price_usd_micros` (`2.000.000` a `5.000.000` micros = `2,00` a `5,00 U$-D`) aguardando aprovação definitiva da gestão do produto.
+## 4. Configuração Modular AdMob, Catálogo v1.0 e Migração de Alinhamento (`000004` e `000005`)
+- `2026_12_11_000004_seed_rewards_store_and_admob_config.sql`: semeia `ad_placement_configs` (6 formatos com `reward_unit = 'QR_XP'`), `reward_offers` (`rew-1`..`rew-3`) e `store_products` (`str-1`..`str-5`) com os preços v1.0 confirmados em `price_usd_micros` (`1.500.000` a `5.000.000` micros = `1,50` a `5,00 U$-D`).
 - `2026_12_11_000005_align_internal_economy_and_usd_store.sql`: migração idempotente para bases previamente provisionadas que remove `redemption_requests` e `redemptions_enabled`, renomeia `redemption_goal_micros` para `internal_goal_usd_micros` e migra `store_products` de `price_xp` para `price_usd_micros`.

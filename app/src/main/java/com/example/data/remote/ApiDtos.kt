@@ -224,7 +224,7 @@ data class StoreProductDto(
 @JsonClass(generateAdapter = true)
 data class StoreCatalogResponseDto(
   @Json(name = "usd_unit_micros") val usdUnitMicros: Long,
-  @Json(name = "is_demo_pricing") val isDemoPricing: Boolean = true,
+  @Json(name = "is_demo_pricing") val isDemoPricing: Boolean = false,
   val items: List<StoreProductDto>,
 )
 

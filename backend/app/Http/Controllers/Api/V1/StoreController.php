@@ -38,7 +38,7 @@ final class StoreController
 
         return response()->json([
             'usd_unit_micros' => $walletUsdMicros,
-            'is_demo_pricing' => true,
+            'is_demo_pricing' => false,
             'items' => $products->map(static fn (object $row): array => [
                 'id' => (string) $row->id,
                 'name' => (string) $row->name,

@@ -244,7 +244,7 @@ data class StoreProduct(
   val priceUsdMicros: Long,
   val isUnlocked: Boolean,
   val accentHex: Long,
-  val isDemoPrice: Boolean = true,
+  val isDemoPrice: Boolean = false,
 )
 
 data class NotificationItem(

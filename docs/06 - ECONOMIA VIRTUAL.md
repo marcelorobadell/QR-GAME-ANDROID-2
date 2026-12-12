@@ -10,7 +10,7 @@
 
 1. **QR-COIN (`qrCoinBalance: Long`, inteiro exato sem casas decimais):**
    - Moeda virtual de acumulação obtida na validação de notas fiscais elegíveis.
-   - **Parâmetro de referência implementado (`DEMO_CASHBACK_BPS = 200L`, equivalente a `2,00%`):**
+   - **Parâmetro de referência provisório (`DEMO_CASHBACK_BPS = 200L`, equivalente a `2,00%` — alteração de percentual pendente em `docs/14`):**
      - Cálculo exato em `ExactEconomyMath.calculateDemoCashbackQrCoins(purchaseAmountCents, cashbackBps)`:
        `((purchaseAmountCents * 200) / 10.000 [RoundingMode.DOWN]) * 10`, com mínimo de `10 QR-COIN` quando ambos os operandos forem positivos.
      - Equivalência prática na simulação: **`20 QR-COIN` por `R$ 1,00` comprado** (ex.: compra de **`R$ 100,00` = `2.000 QR-COIN`**; compra de `R$ 284,90` = `5.690 QR-COIN`).
@@ -19,10 +19,10 @@
 2. **U$-D (`usdUnitMicros: Long`, inteiro em micro-unidades: `1 U$-D = 1.000.000 micros`):**
    - Moeda virtual própria e exclusiva do jogo (sua leitura correta é **"U cifrão D"**, nunca "U dólar", e não representa dólar americano ou moeda fiduciária).
    - `EconomicConstants.MICROS_PER_USD_UNIT = 1_000_000L` (formatação com 2 casas decimais via `BigDecimal` + `RoundingMode.DOWN`).
-   - Taxa inicial de conversão: **`100.000 QR-COIN = 1 U$-D`** (`1 QR-COIN = 10 micros de U$-D`).
-   - Indicação qualificada inicial: **`5 U$-D`** (`5.000.000 micros`).
-   - Marco interno da carteira (`INTERNAL_GOAL_USD_MICROS`): **`500 U$-D`** (`500.000.000 micros`) preservado de forma neutra (sem vínculo com saques ou PIX), com finalidade final sujeita à aprovação da gestão do produto.
-   - **Uso Exclusivo na `QR Store`:** `U$-D` é a **única moeda permitida** para aquisição de itens na `QR Store`. Os valores atuais de catálogo (`2,00 U$-D` a `5,00 U$-D`) são **demonstrativos**, aguardando aprovação formal de precificação e balanceamento pela gestão do produto.
+   - Taxa confirmada de conversão: **`100.000 QR-COIN = 1 U$-D`** (`1 QR-COIN = 10 micros de U$-D`).
+   - Indicação qualificada confirmada: **`5 U$-D`** (`5.000.000 micros`).
+   - Marco interno confirmado (`INTERNAL_GOAL_USD_MICROS`): **`500 U$-D`** (`500.000.000 micros`) preservado de forma neutra (sem vínculo com saques ou PIX), com benefício/finalidade final sujeitos à especificação segura em `docs/14`.
+   - **Uso Exclusivo na `QR Store`:** `U$-D` é a **única moeda permitida** para aquisição de itens na `QR Store`. Tabela v1.0 confirmada pelo produto para os 5 itens iniciais: `str-2` (`1,50 U$-D`), `str-1` (`2,00 U$-D`), `str-3` (`3,00 U$-D`), `str-4` (`4,00 U$-D`), `str-5` (`5,00 U$-D`).
 
 3. **QR-XP (`qrXpBalance: Long`, inteiro exato exclusivo para progressão):**
    - Pontuação independente destinada estritamente a **experiência, níveis (`01 Bronze` a `10 Supreme`), missões, conquistas, check-in diário e microinterações**.

@@ -4,7 +4,7 @@
 
 Plataforma Android nativa (Kotlin + Jetpack Compose) de recompensas digitais gamificadas e economia virtual baseada na leitura de documentos fiscais (NFC-e / CF-e).
 
-> **Estado Atual do Projeto (`0.8.0-alinhamento-economia-interna`):** **Fases 00 e 01 concluídas** (Blocos 01, 02 e 03), **Fases 02–11 implementadas e alinhadas integralmente à economia virtual interna** (zero dinheiro real, zero PIX, zero saques financeiros e zero paridade fiduciária; fluxo exclusivo `QR-COIN → conversão interna → U$-D → Carteira Virtual → QR Store` com `QR-XP` dedicado à progressão/níveis/missões/conquistas/AdMob SSV e **Google AdMob** como única atividade financeira real autorizada para o proprietário do aplicativo). Faltam o provisionamento em VPS real, SDKs Maven online (ML Kit Barcode, WorkManager e Google Mobile Ads SDK) e Fases 12–17.
+> **Estado Atual do Projeto (`0.8.1-decisoes-produto`):** **Fases 00 e 01 concluídas** (Blocos 01, 02 e 03 + **Anotação 007 aprovada**), **Fases 02–11 implementadas e alinhadas integralmente à economia virtual interna** (zero dinheiro real, zero PIX, zero saques financeiros e zero paridade fiduciária; fluxo exclusivo `QR-COIN → conversão interna → U$-D → Carteira Virtual → QR Store`, com preços v1.0 confirmados em `U$-D`, `QR-XP` dedicado à progressão/níveis/missões/conquistas/AdMob SSV e **Google AdMob** com **Test Ads** como única atividade financeira real autorizada para o proprietário do aplicativo). Faltam decisões pendentes em `docs/14`, provisionamento em VPS real, SDKs Maven online e Fases 12–17.
 
 ## Navegação da Documentação
 

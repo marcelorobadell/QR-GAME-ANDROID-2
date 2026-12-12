@@ -19,5 +19,5 @@
   - `GET /api/v1/missions`, `POST /api/v1/missions/{id}/claim` (`idempotency`), `GET /api/v1/levels`, `GET /api/v1/achievements` (`GamificationController`)
   - `GET /api/v1/friends`, `POST /api/v1/friends/link` (`idempotency` — `FriendsController` com bloqueio de autoindicação e `device_fingerprint_hash`)
   - `GET /api/v1/rewards` (`RewardsController@index` — listagem de ofertas e elegibilidade por nível)
-  - `GET /api/v1/store` & `POST /api/v1/store/{code}/unlock` (`idempotency` — `StoreController@index` / `unlock` com débito atômico exclusivamente em **`U$-D`** via `wallets.usd_unit_micros`, `is_demo_pricing` no catálogo e preservação total de `qr_xp_balance`)
+  - `GET /api/v1/store` & `POST /api/v1/store/{code}/unlock` (`idempotency` — `StoreController@index` / `unlock` com débito atômico exclusivamente em **`U$-D`** via `wallets.usd_unit_micros`, `is_demo_pricing: false` após confirmação v1.0 dos preços e preservação total de `qr_xp_balance`)
   - `GET /api/v1/ads/config` & `POST /api/v1/ads/ssv/rewarded` (`idempotency` — `AdMobSsvController@config` / `verifyRewarded` com cooldown, cota diária e trava estrita `QR_XP`)

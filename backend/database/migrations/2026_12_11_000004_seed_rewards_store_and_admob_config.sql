@@ -40,8 +40,7 @@ ON DUPLICATE KEY UPDATE
   validity_label = VALUES(validity_label),
   benefit_badge = VALUES(benefit_badge);
 
--- Valores iniciais em micros de U$-D (1 U$-D = 1.000.000 micros) meramente demonstrativos,
--- sujeitos à aprovação oficial da gestão do produto.
+-- Preços oficiais v1.0 confirmados em micros de U$-D (1 U$-D = 1.000.000 micros).
 INSERT INTO store_products (
   code, name, description, category, price_usd_micros, accent_hex, is_active
 ) VALUES

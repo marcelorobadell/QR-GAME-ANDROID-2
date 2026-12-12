@@ -383,7 +383,7 @@ fun StoreScreen(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "Compras na QR Store utilizam exclusivamente créditos virtuais U\$-D (preços demonstrativos sujeitos à aprovação da gestão do produto). QR-XP é exclusivo para níveis e progressão.",
+          text = "Compras na QR Store utilizam exclusivamente créditos virtuais U\$-D (moeda própria do jogo, sem equivalência em dinheiro real). QR-XP é exclusivo para níveis e progressão.",
           style = MaterialTheme.typography.bodySmall,
           color = colors.textSecondary,
           modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

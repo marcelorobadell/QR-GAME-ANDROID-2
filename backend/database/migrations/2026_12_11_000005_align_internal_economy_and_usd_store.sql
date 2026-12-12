@@ -1,7 +1,7 @@
 -- QR CASH GAME — Bloco de Correção: Migração idempotente para bases já inicializadas
 -- 1. Remove definitivamente a tabela redemption_requests (proibição absoluta de resgate financeiro/PIX).
 -- 2. Alinha economic_rule_versions removendo redemptions_enabled e padronizando internal_goal_usd_micros.
--- 3. Migra store_products de price_xp para price_usd_micros com valores demonstrativos em U$-D.
+-- 3. Migra store_products de price_xp para price_usd_micros com preços v1.0 confirmados em U$-D.
 
 DROP TABLE IF EXISTS redemption_requests;
 

@@ -358,7 +358,7 @@ private fun OnboardingStepEconomy(reducedMotion: Boolean) {
         HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.45f))
         OnboardingEconomyRow(
           unitPrefix = "U\$-D:",
-          description = " moeda própria do jogo (100.000 QR-COIN = 1 U\$-D), usada exclusivamente na QR Store, sem equivalência em dinheiro real.",
+          description = " a cada 100 mil QR-COINS acumulados, você poderá convertê-los em 1 U\$-D. Sua meta inicial é alcançar 500 U\$-D.",
           accentColor = colors.emeraldCredit,
           icon = { UsdUnitEmblem(size = 22.dp, animate = false, reducedMotion = true) },
         )

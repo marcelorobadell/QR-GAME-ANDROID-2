@@ -34,5 +34,5 @@ Tokens exatos implementados em `QrCashExtendedColors` via `QrCashThemeTokens.col
 
 ## 5. Tour Inicial (`SplashOnboardingScreens.kt` — Estado Bloco 03)
 - **Tela 1:** *"Transforme suas compras em recompensas."* + descrição aprovada no Bloco 01.
-- **Tela 2:** *"Acumule e conquiste recompensas."* com trio `QrCoin3D`, `UsdUnitEmblem` e `QrXpCrystal` distribuído de forma responsiva e card estruturado contendo `QR-COIN`, `U$-D` e `"QR-XP: progressão e personalização"`.
+- **Tela 2:** *"Acumule e conquiste recompensas."* com trio `QrCoin3D`, `UsdUnitEmblem` e `QrXpCrystal` distribuído de forma responsiva e card estruturado contendo `QR-COIN`, texto aprovado da **Anotação 007** para `U$-D` (*"a cada 100 mil QR-COINS acumulados, você poderá convertê-los em 1 U$-D. Sua meta inicial é alcançar 500 U$-D."*) e `"QR-XP: experiência para níveis, missões e conquistas."`.
 - **Tela 3:** *"Sua evolução abre novas possibilidades."* + emblemas Bronze/Diamante/Supreme + descrição com quebra de linha obrigatória imediatamente antes de `"QR Cash Game."`.
