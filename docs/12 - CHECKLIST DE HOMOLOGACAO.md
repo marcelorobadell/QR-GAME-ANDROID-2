@@ -1,17 +1,20 @@
-# 12 — Checklist de Homologação (Fases 00–11 e Blocos 01–03)
+# 12 — Checklist de Homologação (Local-First `0.9.0-local-first`)
 
-- [x] **Concluído:** Identidade visual exclusiva (tokens, paleta, gradientes, tipografia local `Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono`).
-- [x] **Concluído:** Ícone adaptativo personalizado (`ic_launcher_foreground.xml`, `ic_launcher_background.xml`, mipmaps PNG).
-- [x] **Concluído e Auditado (`0.8.1-decisoes-produto`):** Documentação técnica integral em `README.md` e `docs/00`–`16` alinhada às premissas definitivas e decisões confirmadas do produto.
-- [x] **Concluído (Alinhamento Conceitual + Decisões Confirmadas):** Remoção definitiva de `RedemptionController`, PIX e paridade fiduciária; **Bloco 01 — Anotação 007** aplicada na Tela 2 do Onboarding; preços v1.0 da `QR Store` confirmados em `U$-D` (`1,50` a `5,00 U$-D`, `is_demo_pricing = false`); mantidos `500 U$-D`, conversão `100.000 : 1`, indicação `5 U$-D` e **Test Ads** no AdMob.
-- [x] **Concluído (Fase 02 Código/Infra):** Backend Laravel em `backend/` (12 controllers de Auth, Bootstrap, Wallet, Profile, Account, Receipt, Exchange, Gamification, Friends, AdMobSsv, Rewards e Store; `EconomyPrecisionService`, `FiscalAccessKeyValidator`, `SefazAdapterResolver`, `ReceiptSettlementService`; middlewares de Idempotência e Play Integrity; Nginx TLS 1.3; backup MySQL) e `OutboxSyncCoordinator` no Android.
-- [x] **Concluído (Fase 03 Android + API):** Fluxos de Login/Registro, Edição de Perfil com persistência local + `PROFILE_UPDATE` outbox e painel vivo de Sessão/Sync/LGPD em `SecurityScreen`.
-- [x] **Concluído (Fases 04–06):** Preview ao vivo `Camera2` com permissão `CAMERA` em runtime, `NfeQrParser`, anti-duplicidade SHA-256 no Room, `ReceiptController` / `ReceiptSettlementService` e `ExchangeController` atômico (`lockForUpdate()`).
-- [x] **Concluído (Fases 07–09 App + API):** `WalletScreen` sincronizável (`wallet_sync_btn`) sem saques financeiros, `FriendsScreen` + `FriendsController` antifraude (`REFERRAL_LINK`) e `GamificationController` + `MISSION_CLAIM` em outbox + DDL `000003`.
-- [x] **Concluído (Fases 10–11 App + API):** `AdMobCoordinator` modular (UMP persistido em DataStore, cooldown, cota diária, IDs oficiais de teste e bloqueio de `U$-D`), `AdMobSsvController`, `RewardsController`, `StoreController` (compras em `U$-D` v1.0), `RewardsScreen`/`StoreScreen` sincronizáveis, fila `AD_REWARD_SSV` + `STORE_UNLOCK` e DDL `000004`–`000005`.
-- [x] **Concluído:** Compilação integral Android (`compile_applet`).
-- [x] **Concluído (JVM Pura):** Testes unitários em `EconomyMathTest`, `QrXpAndTechFoundationTest`, `NfeQrParserAndFiscalScanTest`, `EconomyGamificationAndFriendsTest`, `AdMobAndRewardsStoreTest` e `ExampleUnitTest` executados e aprovados.
-- [ ] **Bloqueado no ambiente offline do container (Robolectric):** `ExampleRobolectricTest` (`@Config(sdk = [36])`) falha neste ambiente isolado sem rede ao tentar baixar o artefato `android-all` da SDK 36; exige execução em máquina/CI com acesso Maven ou cache pré-aquecido.
-- [ ] **Pendente de definição pelo produto (`docs/14`):** Novo percentual de Cashback, definição final do Rewarded AdMob (valor/regra, cooldown e limite diário), especificação segura do módulo futuro desbloqueado aos `500 U$-D` (Cofre/Banco Virtual do Jogo + Mini-Jogo de Tabuleiro sem marca "Monopoly" ou azar) e autorização futura de documentos jurídicos + infraestrutura de produção.
-- [ ] **Pendente de verificação visual interativa:** Validação em Streaming Emulator / aparelho físico (fluxo completo do onboarding Bloco 03 + Anotação 007, câmera ao vivo, parser NFC-e, `WalletScreen` exclusivamente interna, `StoreScreen` em `U$-D`, sincronização e TalkBack).
-- [ ] **Pendente de ambiente externo / Fases 12+:** Provisionamento ativo de VPS Linux com Laravel + MySQL rodando ao vivo (`API_BASE_URL` real), ML Kit Barcode + Google Mobile Ads SDK em build com acesso Maven, worker SEFAZ autenticado e Painel Administrativo Web (sem módulos de saque/PIX).
+## 1. Arquitetura Local-First & Economia
+- [x] **Concluído:** Regras econômicas e operacionais centralizadas e versionadas em `EconomyRulesConfig.kt` (`v1.0`), preservando integralmente `100.000 : 1`, `500 U$-D`, `5 U$-D` de indicação, preços `QR Store` em `U$-D` (`1,50`–`5,00 U$-D`), Onboarding Anotação 007 e `2%` provisório.
+- [x] **Concluído:** Remoção definitiva de `Retrofit`, `OkHttp`, `QrCashApiService`, `NetworkClientFactory`, `OutboxSyncCoordinator`, `SessionTokenStore` e `DemoEcosystemRepository` do app; `backend/` preservado em disco apenas como legado desacoplado.
+- [x] **Concluído:** Persistência Room v2 (`11` tabelas `local_*` + índices únicos) com `MIGRATION_1_2` não destrutiva (zero `fallbackToDestructiveMigration`) e transações atômicas `@Transaction` sem saldo negativo.
+- [x] **Concluído:** Separação estrita entre `QR-COIN`, `U$-D` (exclusivo na `QR Store` com compra + equipar tema/moldura) e `QR-XP` (progressão e AdMob, bloqueado na loja).
+
+## 2. Segurança Local, Auth Gate, Backup & Indicações
+- [x] **Concluído:** Portão obrigatório `AppRouteGatePolicy` + `AuthGateScreen` protegendo todas as rotas autenticadas (inclusive deep links/recomposição).
+- [x] **Concluído:** Senha com `PBKDF2WithHmacSHA256` (`120.000` iterações + salt aleatório + `MessageDigest.isEqual`), `AndroidKeyStoreSecretKeyProvider` (`AES-256-GCM` + assinatura `HMAC-SHA256` da carteira verificada em `WalletScreen`/`ProfileScreen`/`SecurityScreen`).
+- [x] **Concluído:** Bloqueio contra força bruta (`5` tentativas / `60s`), bloqueio automático por inatividade (`0/1/5/15` min via ciclo de vida `ON_RESUME`/`ON_STOP`), biometria opcional (`BiometricPrompt` com fallback para senha) e exclusão definitiva LGPD em `SecurityScreen`.
+- [x] **Concluído:** Exportação e restauração de Backup Criptografado `AES-256-GCM` + `PBKDF2` + SHA-256 via SAF com aviso explícito de risco de perda de dados ao desinstalar sem backup.
+- [x] **Concluído:** ID de indicação exclusivo `^\d{4,8}$` preservando zeros à esquerda (`"00042"`), prevenção de autoindicação/duplicidade local e contrato `PendingApprovalReferralGateway` aguardando aprovação externa.
+
+## 3. Validação, Testes e Pendências
+- [x] **Concluído:** Compilação Android completa (`compile_applet` sem erros).
+- [x] **Concluído (30/30 Testes JVM Pura):** `EconomyMathTest`, `NfeQrParserAndFiscalScanTest`, `EconomyGamificationAndFriendsTest`, `AdMobAndRewardsStoreTest`, `QrXpAndTechFoundationTest` e `LocalFirstArchitectureTest` executados e aprovados após a última alteração.
+- [ ] **Bloqueado no container offline (Robolectric):** `ExampleRobolectricTest` (`@Config(sdk = [36])`) requer download do jar `android-all` SDK 36 em ambiente com rede.
+- [ ] **Pendente de aprovação / decisões (`docs/14`):** Aprovação da infraestrutura externa de indicações (GitHub JSON somente leitura + intermediário mínimo de escrita), SDKs Maven (`play-services-ads`/UMP, ML Kit Barcode), definição final de cashback %, regra Rewarded AdMob, módulo aos `500 U$-D`, documentos jurídicos e validação visual interativa em dispositivo/emulador.

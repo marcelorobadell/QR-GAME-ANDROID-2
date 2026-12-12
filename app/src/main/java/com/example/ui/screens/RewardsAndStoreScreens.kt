@@ -26,10 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Storefront
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -55,7 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.demo.DemoEcosystemState
+import com.example.data.local.LocalEcosystemState
 import com.example.domain.ads.AdFormat
 import com.example.domain.ads.AdMobModuleState
 import com.example.domain.model.ExactEconomyMath
@@ -67,14 +67,12 @@ import com.example.ui.theme.QrCashThemeTokens
 
 @Composable
 fun RewardsScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   adMobState: AdMobModuleState = AdMobModuleState(),
-  isSyncing: Boolean = false,
   reducedMotion: Boolean,
   onNavigate: (String) -> Unit,
   onGrantUmpConsent: () -> Unit = {},
   onSimulateRewardedAd: () -> Unit,
-  onSyncCatalog: () -> Unit = {},
   contentPadding: PaddingValues,
 ) {
   val colors = QrCashThemeTokens.colors
@@ -95,26 +93,9 @@ fun RewardsScreen(
       verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text("RECOMPENSAS", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
-            Text("Campanhas, Benefícios & Loja Interna", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-          }
-          Spacer(modifier = Modifier.width(12.dp))
-          OutlinedButton(
-            onClick = onSyncCatalog,
-            enabled = !isSyncing,
-            modifier = Modifier.testTag("rewards_sync_btn"),
-            border = BorderStroke(1.dp, colors.cyanNeon.copy(alpha = 0.6f)),
-          ) {
-            Icon(Icons.Filled.Sync, contentDescription = "Sincronizar catálogo", tint = colors.cyanNeon, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(if (isSyncing) "..." else "Sincronizar", color = colors.cyanNeon)
-          }
+        Column {
+          Text("RECOMPENSAS", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
+          Text("Campanhas Locais, Benefícios & QR Store", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
         }
       }
 
@@ -322,11 +303,10 @@ fun RewardsScreen(
 
 @Composable
 fun StoreScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   reducedMotion: Boolean = false,
-  isSyncing: Boolean = false,
   onUnlockProduct: (String) -> Unit,
-  onSyncStore: () -> Unit = {},
+  onEquipProduct: (String) -> Unit = {},
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -355,13 +335,6 @@ fun StoreScreen(
           Text("QR STORE", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-          IconButton(
-            onClick = onSyncStore,
-            enabled = !isSyncing,
-            modifier = Modifier.testTag("store_sync_btn"),
-          ) {
-            Icon(Icons.Filled.Sync, contentDescription = "Sincronizar QR Store", tint = colors.emeraldCredit)
-          }
           UsdUnitEmblem(size = 26.dp, reducedMotion = reducedMotion)
           Spacer(modifier = Modifier.width(6.dp))
           Text(
@@ -383,7 +356,7 @@ fun StoreScreen(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "Compras na QR Store utilizam exclusivamente créditos virtuais U\$-D (moeda própria do jogo, sem equivalência em dinheiro real). QR-XP é exclusivo para níveis e progressão.",
+          text = "Compras na QR Store utilizam exclusivamente créditos virtuais U\$-D (moeda própria do jogo, sem equivalência em dinheiro real) e ficam salvas no inventário local. QR-XP é preservado apenas para níveis e progressão.",
           style = MaterialTheme.typography.bodySmall,
           color = colors.textSecondary,
           modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -416,24 +389,31 @@ fun StoreScreen(
             Text(item.category.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = accent)
             Text(item.name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
             Text(item.description, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-            if (item.isDemoPrice) {
-              Text(
-                text = "Valor demonstrativo em U\$-D",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-                modifier = Modifier.padding(top = 4.dp),
-              )
-            }
           }
           Spacer(modifier = Modifier.width(12.dp))
           if (item.isUnlocked) {
-            Surface(shape = RoundedCornerShape(50), color = colors.emeraldCredit.copy(alpha = 0.2f)) {
-              Text(
-                text = "Adquirido",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.emeraldCredit,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              )
+            if (item.isEquipped) {
+              Surface(shape = RoundedCornerShape(50), color = colors.emeraldCredit.copy(alpha = 0.2f)) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = colors.emeraldCredit, modifier = Modifier.size(14.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text(
+                    text = "Aplicado",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.emeraldCredit,
+                  )
+                }
+              }
+            } else {
+              OutlinedButton(
+                onClick = { onEquipProduct(item.id) },
+                modifier = Modifier.testTag("store_equip_${item.id}"),
+              ) {
+                Text("Aplicar", color = accent)
+              }
             }
           } else {
             Button(

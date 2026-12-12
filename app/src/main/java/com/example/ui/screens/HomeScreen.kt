@@ -59,7 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.demo.DemoEcosystemState
+import com.example.data.local.LocalEcosystemState
 import com.example.domain.model.CurrencyUnit
 import com.example.domain.model.ExactEconomyMath
 import com.example.domain.model.LedgerDirection
@@ -72,7 +72,7 @@ import com.example.ui.theme.QrCashThemeTokens
 
 @Composable
 fun HomeScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   reducedMotion: Boolean,
   hapticsEnabled: Boolean,
   onNavigate: (String) -> Unit,

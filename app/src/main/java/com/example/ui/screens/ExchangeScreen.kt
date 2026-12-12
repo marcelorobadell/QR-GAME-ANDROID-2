@@ -51,7 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.data.demo.DemoEcosystemState
+import com.example.data.local.LocalEcosystemState
 import com.example.domain.model.ExactEconomyMath
 import com.example.ui.components.GlassVaultSurface
 import com.example.ui.components.QrCoin3D
@@ -62,10 +62,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ExchangeScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   reducedMotion: Boolean,
   hapticsEnabled: Boolean,
-  onConvert: (Long) -> Boolean,
+  onConvert: (Long, (Boolean) -> Unit) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -213,11 +213,12 @@ fun ExchangeScreen(
             onClick = {
               scope.launch {
                 isMorphing = true
-                delay(520)
-                val ok = onConvert(parsedAmount)
-                isMorphing = false
-                if (ok && hapticsEnabled) {
-                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                delay(420)
+                onConvert(parsedAmount) { ok ->
+                  isMorphing = false
+                  if (ok && hapticsEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  }
                 }
               }
             },

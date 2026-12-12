@@ -43,7 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.demo.DemoEcosystemState
+import com.example.data.local.LocalEcosystemState
 import com.example.domain.model.ExactEconomyMath
 import com.example.domain.model.ReceiptStatus
 import com.example.ui.components.GlassVaultSurface
@@ -51,7 +51,7 @@ import com.example.ui.theme.QrCashThemeTokens
 
 @Composable
 fun HistoryScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {

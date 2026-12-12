@@ -2,9 +2,9 @@
 
 **Slogan:** *Escaneie. Acumule. Evolua.*
 
-Plataforma Android nativa (Kotlin + Jetpack Compose) de recompensas digitais gamificadas e economia virtual baseada na leitura de documentos fiscais (NFC-e / CF-e).
+Aplicativo Android nativo (Kotlin + Jetpack Compose) de economia virtual interna e gamificação baseado na leitura de documentos fiscais (NFC-e / CF-e), operando em **arquitetura Local-First**.
 
-> **Estado Atual do Projeto (`0.8.1-decisoes-produto`):** **Fases 00 e 01 concluídas** (Blocos 01, 02 e 03 + **Anotação 007 aprovada**), **Fases 02–11 implementadas e alinhadas integralmente à economia virtual interna** (zero dinheiro real, zero PIX, zero saques financeiros e zero paridade fiduciária; fluxo exclusivo `QR-COIN → conversão interna → U$-D → Carteira Virtual → QR Store`, com preços v1.0 confirmados em `U$-D`, `QR-XP` dedicado à progressão/níveis/missões/conquistas/AdMob SSV e **Google AdMob** com **Test Ads** como única atividade financeira real autorizada para o proprietário do aplicativo). Faltam decisões pendentes em `docs/14`, provisionamento em VPS real, SDKs Maven online e Fases 12–17.
+> **Estado Atual do Projeto (`0.9.0-local-first`):** Reestruturação integral para **Arquitetura Local-First** concluída no módulo Android (`app/`), preservando o Design System exclusivo, a economia virtual 100% interna (`QR-COIN → conversão interna → U$-D → Carteira Virtual → QR Store` e `QR-XP` para progressão/AdMob) e todas as decisões confirmadas em `0.8.1-decisoes-produto`. **O aplicativo não depende de VPS dedicada, backend Laravel, MySQL remoto ou painel administrativo web para funcionar.** O diretório `backend/` permanece em disco exclusivamente como **legado desacoplado**, sem dependência no build Android. A única exceção externa planejada para indicações (`QR Friends`: leitor JSON público no GitHub + intermediário mínimo de escrita sem tokens no APK) está especificada em contrato e aguarda aprovação arquitetural em `docs/14`.
 
 ## Navegação da Documentação
 
@@ -16,7 +16,7 @@ Plataforma Android nativa (Kotlin + Jetpack Compose) de recompensas digitais gam
 - [05 - Design System](docs/05%20-%20DESIGN%20SYSTEM.md)
 - [06 - Economia Virtual](docs/06%20-%20ECONOMIA%20VIRTUAL.md)
 - [07 - Banco de Dados](docs/07%20-%20BANCO%20DE%20DADOS.md)
-- [08 - Documentação API](docs/08%20-%20DOCUMENTACAO%20API.md)
+- [08 - Documentação API e Contratos Externos](docs/08%20-%20DOCUMENTACAO%20API.md)
 - [09 - Segurança](docs/09%20-%20SEGURANCA.md)
 - [10 - Monetização AdMob](docs/10%20-%20MONETIZACAO%20ADMOB.md)
 - [11 - Conformidade Google Play](docs/11%20-%20CONFORMIDADE%20GOOGLE%20PLAY.md)
@@ -26,14 +26,16 @@ Plataforma Android nativa (Kotlin + Jetpack Compose) de recompensas digitais gam
 - [15 - Decisões Técnicas](docs/15%20-%20DECISOES%20TECNICAS.md)
 - [16 - Controle de Versões](docs/16%20-%20CONTROLE%20DE%20VERSOES.md)
 
-## Stack Atual (Android + Artefatos Base de Backend)
+## Stack Atual (Android Local-First)
 
-- **Linguagem Android:** Kotlin + Coroutines / `StateFlow` / `ViewModel`
-- **UI:** Jetpack Compose + Material 3 como base técnica + Design System exclusivo `QrCashTheme`
+- **Linguagem & Arquitetura Android:** Kotlin + Coroutines / `StateFlow` / `ViewModel` + injeção manual (`AppContainer`)
+- **UI & Design System:** Jetpack Compose + Material 3 + Design System exclusivo `QrCashTheme` (suporte dinâmico ao tema adquirível `str-1` Obsidian Gold)
 - **Tipografia Local:** `Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono` (`app/src/main/res/font/`)
-- **Navegação:** Navigation Compose (`22` destinos: `splash`, `onboarding`, `5` rotas principais com `QrCashBottomBar`/`QrCashNavRail` adaptativos e `15` rotas secundárias)
-- **Persistência Local:** Jetpack DataStore (`UserPreferencesStore` incluindo consentimento UMP, `SessionTokenStore`) e Room/KSP (`QrCashDatabase` com `wallet_cache`, `fiscal_receipts_cache`, `ledger_entries_cache`, `sync_outbox`)
-- **Rede / Contratos REST:** Retrofit + Moshi + OkHttp (`QrCashApiService`, `SecurityAndIdempotencyInterceptor` com `X-Idempotency-Key`) via injeção manual (`AppContainer`)
-- **Monetização Modular (Fase 10):** `AdMobCoordinator` + `StagingAdMobSdkBridge` (6 formatos, consentimento UMP, cooldown, cota diária, IDs oficiais de teste e recompensa exclusivamente em `QR-XP`; monetização real restrita ao **Google AdMob** para o proprietário do aplicativo)
-- **Artefatos Backend & CI/CD:** DDL MySQL 8+ (`backend/database/migrations/000001`–`000005`), rotas `/api/v1` (`backend/routes/api.php`), 12 controllers Laravel (`Bootstrap`, `Auth`, `Profile`, `Account`, `Wallet`, `Receipt`, `Exchange`, `Gamification`, `Friends`, `AdMobSsv`, `Rewards`, `Store`), serviços (`EconomyPrecisionService`, `FiscalAccessKeyValidator`, `SefazAdapterResolver`, `ReceiptSettlementService`), `backend/.env.example`, Nginx TLS 1.3, backup MySQL e workflow CI (`.github/workflows/android-ci.yml`) — aguardando provisionamento vivo em VPS Linux
-- **Testes Verificados em JVM:** `EconomyMathTest`, `QrXpAndTechFoundationTest`, `NfeQrParserAndFiscalScanTest`, `EconomyGamificationAndFriendsTest`, `AdMobAndRewardsStoreTest`, `ExampleUnitTest` (JUnit 4); `ExampleRobolectricTest` requer download offline-bloqueado do jar SDK 36 neste container
+- **Navegação & Auth Gate:** Navigation Compose com **`23` destinos** (`splash`, `onboarding`, `auth`, `5` rotas principais com `QrCashBottomBar`/`QrCashNavRail` adaptativos e `15` rotas secundárias), protegidos por `AppRouteGatePolicy` + bloqueio automático por inatividade
+- **Persistência Local & Backup:** Room/KSP v2 (`QrCashDatabase` com `11` tabelas locais e `MIGRATION_1_2` não destrutiva) + Jetpack DataStore (`UserPreferencesStore`, `LocalAuthStore`) + Backup Criptografado AES-256-GCM/PBKDF2 via Storage Access Framework (`CreateDocument` / `OpenDocument`)
+- **Segurança Local & Biometria:** `LocalCryptoVault` (`PBKDF2WithHmacSHA256` 120k iterações + salt aleatório, Android Keystore AES-256-GCM e assinatura HMAC-SHA256 de saldos, proteção contra força bruta) + `BiometricUnlockHelper` (`android.hardware.biometrics.BiometricPrompt` opcional)
+- **Configuração Econômica Centralizada:** `EconomyRulesConfig` (`RULE_VERSION = "v1.0"`, catálogo `QR Store` em `U$-D`, missões, níveis, conquistas, limites AdMob em `QR-XP`)
+- **Contratos Externos Desacoplados:** `PendingApprovalReferralGateway` (ID numérica de `4` a `8` dígitos preservando zeros à esquerda; aguardando aprovação da arquitetura GitHub JSON + intermediário mínimo) e `LocalOnlyFiscalLookupGateway` (validação fiscal estrutural local sem simulação falsa da SEFAZ)
+- **Monetização Modular (Google AdMob):** `AdMobCoordinator` + `StagingAdMobSdkBridge` (6 formatos, consentimento UMP, cooldown, cota diária hidratada no Room, deduplicação local de `ad_network_tx_id`, IDs oficiais de teste e recompensa travada exclusivamente em `QR-XP`)
+- **Legado Desacoplado em Disco:** `backend/` preservado no repositório apenas como histórico/legado da fase anterior, sem qualquer acoplamento no código Android nem dependência operacional
+- **Testes Verificados em JVM Pura:** `EconomyMathTest`, `QrXpAndTechFoundationTest`, `NfeQrParserAndFiscalScanTest`, `EconomyGamificationAndFriendsTest`, `AdMobAndRewardsStoreTest`, `LocalFirstArchitectureTest` e `ExampleUnitTest` (`30` testes passando; `ExampleRobolectricTest` segue requerendo artefato SDK 36 indisponível no container offline)

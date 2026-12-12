@@ -65,6 +65,7 @@ val QrCashShapes = Shapes(
 @Composable
 fun QrCashTheme(
   themeMode: ThemeMode = ThemeMode.DARK,
+  activeThemeId: String? = null,
   content: @Composable () -> Unit,
 ) {
   val useDark = when (themeMode) {
@@ -72,6 +73,7 @@ fun QrCashTheme(
     ThemeMode.LIGHT -> false
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
   }
+  val obsidianGoldActive = activeThemeId == "str-1"
 
   val targetExtended = if (useDark) {
     QrCashExtendedColors(
@@ -79,13 +81,13 @@ fun QrCashTheme(
       voidBackground = ObsidianBlack,
       deepSurface = MidnightBlue,
       glassSurface = DeepSlateGlass.copy(alpha = 0.76f),
-      glassBorder = CrystalWhite.copy(alpha = 0.14f),
+      glassBorder = if (obsidianGoldActive) RoyalGold.copy(alpha = 0.30f) else CrystalWhite.copy(alpha = 0.14f),
       goldPrimary = RoyalGold,
       goldDeep = DeepAmberGold,
-      cyanNeon = NeonCyan,
+      cyanNeon = if (obsidianGoldActive) RoyalGold else NeonCyan,
       emeraldCredit = EmeraldGreen,
       cyberPurple = CyberPurple,
-      electricBlue = ElectricBlue,
+      electricBlue = if (obsidianGoldActive) DeepAmberGold else ElectricBlue,
       hyperPink = HyperPink,
       textPrimary = CrystalWhite,
       textSecondary = MutedSteel,
@@ -97,13 +99,13 @@ fun QrCashTheme(
       voidBackground = PearlMist,
       deepSurface = PurePearlSurface,
       glassSurface = SoftIceGlass.copy(alpha = 0.88f),
-      glassBorder = ElectricBlueLight.copy(alpha = 0.16f),
+      glassBorder = if (obsidianGoldActive) SovereignGoldLight.copy(alpha = 0.34f) else ElectricBlueLight.copy(alpha = 0.16f),
       goldPrimary = SovereignGoldLight,
       goldDeep = Color(0xFF8C5A00),
-      cyanNeon = TealCyanLight,
+      cyanNeon = if (obsidianGoldActive) SovereignGoldLight else TealCyanLight,
       emeraldCredit = EmeraldMintLight,
       cyberPurple = RoyalPurpleLight,
-      electricBlue = ElectricBlueLight,
+      electricBlue = if (obsidianGoldActive) Color(0xFF9A6400) else ElectricBlueLight,
       hyperPink = BerryPinkLight,
       textPrimary = DeepNavyText,
       textSecondary = SlateInkSecondary,

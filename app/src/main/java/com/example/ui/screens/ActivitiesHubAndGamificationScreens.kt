@@ -61,7 +61,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.demo.DemoEcosystemState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.local.LocalEcosystemState
+import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.AchievementCategory
 import com.example.domain.model.AchievementState
 import com.example.domain.model.ExactEconomyMath
@@ -76,7 +79,7 @@ import com.example.ui.theme.QrCashThemeTokens
 
 @Composable
 fun ActivitiesScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   reducedMotion: Boolean,
   onNavigate: (String) -> Unit,
   onClaimMission: (String) -> Unit,
@@ -293,7 +296,7 @@ private fun ActivityPortalTile(
 
 @Composable
 fun MissionsScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   onClaimMission: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
@@ -392,7 +395,7 @@ fun MissionsScreen(
 
 @Composable
 fun LevelsScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -480,7 +483,7 @@ fun LevelsScreen(
 
 @Composable
 fun AchievementsScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -569,7 +572,7 @@ fun AchievementsScreen(
 
 @Composable
 fun FriendsScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   onShowFeedback: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
@@ -609,7 +612,7 @@ fun FriendsScreen(
           Text("5 U\$-D por indicação qualificada", style = MaterialTheme.typography.titleLarge, color = colors.emeraldCredit)
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "Qualificação legítima: conta verificada + 1ª nota fiscal válida. Programa direto sem recrutamento multinível.",
+            text = "ID numérica exclusiva (4 a 8 dígitos). Qualifica após conta verificada localmente e 1ª NFC-e válida, sem recrutamento multinível.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -617,15 +620,16 @@ fun FriendsScreen(
           QrCodeMatrixArt(seedText = ecosystem.profile.referralCode, size = 154.dp)
           Spacer(modifier = Modifier.height(14.dp))
           Text(
-            text = ecosystem.profile.referralCode,
+            text = "ID ${ecosystem.profile.referralCode}",
             style = MaterialTheme.typography.headlineMedium,
             color = colors.goldPrimary,
+            modifier = Modifier.testTag("friends_my_referral_id"),
           )
           Spacer(modifier = Modifier.height(10.dp))
           Button(
             onClick = {
               clipboard.setText(AnnotatedString(inviteLink))
-              onShowFeedback("Link de convite copiado!")
+              onShowFeedback("Link com ID ${ecosystem.profile.referralCode} copiado!")
             },
             modifier = Modifier.testTag("friends_copy_link_btn"),
           ) {
@@ -659,28 +663,31 @@ fun FriendsScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Filled.Shield, contentDescription = null, tint = colors.cyberPurple)
           Spacer(modifier = Modifier.width(8.dp))
-          Text("Proteção Antifraude Ativa", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Text("Proteção & Registro de Indicações", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-          text = "Bloqueio automático de autoindicação, múltiplos dispositivos, contas automatizadas e indicações duplicadas.",
+          text = "Autoindicação e duplicidades são bloqueadas localmente. A validação pública global de indicações entre dispositivos diferentes aguarda aprovação da arquitetura externa.",
           style = MaterialTheme.typography.bodyMedium,
           color = colors.textSecondary,
         )
         Spacer(modifier = Modifier.height(12.dp))
         if (!ecosystem.appliedReferralCode.isNullOrBlank()) {
           Text(
-            text = "Código vinculado nesta conta: ${ecosystem.appliedReferralCode}",
+            text = "ID do indicador vinculada: ${ecosystem.appliedReferralCode} (${if (ecosystem.referralQualified) "Qualificada" else "Aguardando 1ª NFC-e"})",
             style = MaterialTheme.typography.labelLarge,
             color = colors.emeraldCredit,
           )
         } else {
           OutlinedTextField(
             value = referralInput,
-            onValueChange = { referralInput = it.uppercase() },
-            label = { Text("Recebeu um código de convite?") },
-            placeholder = { Text("Ex.: QRC-8A21B") },
+            onValueChange = { next ->
+              referralInput = next.filter(Char::isDigit).take(EconomyRulesConfig.REFERRAL_ID_MAX_LENGTH)
+            },
+            label = { Text("ID numérica do indicador (4–8 dígitos)") },
+            placeholder = { Text("Ex.: 012345") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier
               .fillMaxWidth()
               .testTag("friends_referral_input"),
@@ -688,13 +695,13 @@ fun FriendsScreen(
           Spacer(modifier = Modifier.height(10.dp))
           Button(
             onClick = { onApplyReferralCode(referralInput) },
-            enabled = referralInput.trim().length >= 4,
+            enabled = referralInput.length >= EconomyRulesConfig.REFERRAL_ID_MIN_LENGTH,
             modifier = Modifier
               .fillMaxWidth()
               .minimumInteractiveComponentSize()
               .testTag("friends_apply_code_btn"),
           ) {
-            Text("Vincular Código de Indicação")
+            Text("Vincular ID de Indicação")
           }
         }
       }

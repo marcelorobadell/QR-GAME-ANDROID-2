@@ -1,10 +1,11 @@
 package com.example
 
-import com.example.data.demo.DemoEcosystemRepository
-import com.example.data.demo.FiscalScanOutcome
+import com.example.domain.fiscal.ExternalFiscalLookupStatus
 import com.example.domain.fiscal.FiscalDocumentModel
 import com.example.domain.fiscal.FiscalParseResult
+import com.example.domain.fiscal.LocalOnlyFiscalLookupGateway
 import com.example.domain.fiscal.NfeQrParser
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,14 +59,10 @@ class NfeQrParserAndFiscalScanTest {
   }
 
   @Test
-  fun `repository accepts valid fiscal key once and blocks duplicate submission`() {
-    val repo = DemoEcosystemRepository()
-    val first = repo.submitFiscalScan(rawPayloadOrKey = validNfceKey, purchaseCentsOverride = 10_000L)
-    assertTrue(first is FiscalScanOutcome.Accepted)
-    val walletAfterFirst = repo.state.value.wallet
-
-    val second = repo.submitFiscalScan(rawPayloadOrKey = validNfceKey, purchaseCentsOverride = 10_000L)
-    assertTrue(second is FiscalScanOutcome.Duplicate)
-    assertEquals(walletAfterFirst, repo.state.value.wallet)
+  fun `local-only fiscal lookup gateway cleanly declares structural offline mode without simulating SEFAZ`() = runBlocking {
+    val parsed = (NfeQrParser.parse(validNfceKey) as FiscalParseResult.Valid).data
+    val gateway = LocalOnlyFiscalLookupGateway()
+    val result = gateway.verifyReceiptOnline(parsed.accessKey, parsed.ufSigla)
+    assertTrue(result is ExternalFiscalLookupStatus.NotConfiguredLocalOnly)
   }
 }

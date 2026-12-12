@@ -1,18 +1,28 @@
-# 09 — Segurança, Antifraude e LGPD
+# 09 — Segurança, Cofre Local e LGPD
 
-## Controles Já Implementados no Cliente Android (Fases 01–03)
-1. **Zero Segredos no Cliente:** Nenhuma chave privada, segredo de assinatura ou credencial administrativa reside no aplicativo Android; variáveis sensíveis de backend permanecem isoladas em `backend/.env.example`.
-2. **Prevenção de Replay / Idempotência no Transporte:** `SecurityAndIdempotencyInterceptor` injeta `X-Idempotency-Key` (UUID) em mutações `POST`/`PUT`/`PATCH` e `X-App-Version`.
-3. **Armazenamento de Hash Fiscal no Cache Local:** `LocalCacheCoordinator` armazena `accessKeyHash` em SHA-256 na tabela `fiscal_receipts_cache`, evitando exposição da chave bruta no cache local.
-4. **Fluxo Local e Remoto de Exclusão LGPD:** O botão `"Solicitar Exclusão de Conta"` em `SecurityScreen` grava `account_deletion_requested = true` em `SessionTokenStore`, enfileira `ACCOUNT_DELETE_REQUEST` em `sync_outbox` no Room e dispara `DELETE /api/v1/account` via `OutboxSyncCoordinator` quando autenticado.
+## 1. Controles Implementados na Arquitetura Local-First (`app/`)
+1. **Autenticação Local Obrigatória (`AuthGateScreen` + `AppRouteGatePolicy`):**
+   - Todas as rotas principais e secundárias (exceto `splash`, `onboarding`, `auth`, `terms`, `privacy` e `support`) exigem conta local ativa e sessão desbloqueada (`LocalAuthSession.isReadyAndUnlocked`).
+   - Navegação direta por deep link ou recomposição para rotas autenticadas redireciona imediatamente para `"auth"`.
+2. **Derivação de Senha (`LocalCryptoVault.hashPassword` / `verifyPassword`):**
+   - `PBKDF2WithHmacSHA256`, `120.000` iterações, salt aleatório de `16` bytes (`SecureRandom`) por conta e comparação em tempo constante (`MessageDigest.isEqual`).
+3. **Android Keystore (`AndroidKeyStoreSecretKeyProvider`):**
+   - Chave simétrica `AES-256-GCM` (`qr_cash_local_vault_aes_v1`) para cifragem local de campos sensíveis (`accessKeyEncrypted` nas notas fiscais).
+   - Chave `HmacSHA256` (`qr_cash_wallet_integrity_hmac_v1`) para assinatura de integridade dos saldos (`integrityDigest` na tabela `local_wallets`), verificada a cada leitura reativa no `LocalEcosystemRepository`.
+4. **Proteção Contra Força Bruta & Bloqueio Automático (`LocalAuthStore`):**
+   - Após `5` tentativas inválidas de senha (`EconomyRulesConfig.AUTH_MAX_FAILED_ATTEMPTS`), aplica bloqueio temporário de `60s` (`lockoutUntilEpochMs`).
+   - Monitoramento de ciclo de vida (`ON_RESUME` / `ON_STOP`) em `MainActivity` aplicando bloqueio automático configurável pelo usuário (`0 = Desativado`, `1 min`, `5 min`, `15 min`).
+   - Desbloqueio opcional via `BiometricPrompt` (`BiometricUnlockHelper`) apenas para sessão já existente, nunca substituindo o cadastro por senha.
+5. **Backups Criptografados Portáteis (`EncryptedBackupEnvelope`):**
+   - Exportação e importação via Storage Access Framework (`CreateDocument` / `OpenDocument`) com cifragem `AES-256-GCM` derivada via `PBKDF2WithHmacSHA256` da senha escolhida pelo usuário e verificação de `payloadSha256`.
+   - Zero permissões amplas de armazenamento.
+6. **Prevenção de Duplicidade & Zero Segredos:**
+   - Unicidade local no Room por `UNIQUE(accountId, accessKeyHash)` em `local_receipts`, `UNIQUE(accountId, idempotencyKey)` em `local_ledger`/`local_conversions`, e `UNIQUE(accountId, adNetworkTxId)` em `local_ad_rewards`.
+   - Zero PATs do GitHub, tokens de servidor ou chaves privadas incorporadas no APK.
+7. **Conformidade LGPD & Exclusão Definitiva:**
+   - Exclusão imediata e definitiva de todos os dados locais da conta ativa em `SecurityScreen` (`deleteActiveAccountLocally()`) + limpeza de sessão em `LocalAuthStore`.
 
-## Controles Já Implementados no Backend e Infraestrutura (`backend/` — Fases 02–03)
-1. **Autenticação & Hash Seguro:** `AuthController` utiliza `Hash::make` (bcrypt) e `Hash::check`, emissão de tokens `personal_access_tokens` em SHA-256 e bloqueio de login para contas inativas ou com exclusão pendente, com registro em `audit_logs`.
-2. **Idempotência & Integridade na API:** Middlewares `EnsureIdempotency` (validação de `X-Idempotency-Key` + trava distribuída contra replay) e `VerifyPlayIntegrity` (controle por variável `PLAY_INTEGRITY_ENFORCED`).
-3. **Queries Parametrizadas & Aritmética Exata:** Controllers utilizam query builder parametrizado (`DB::table(...)->where(...)`), clamping de limites (`1..100`) e `EconomyPrecisionService` com BCMath.
-4. **Hardening de Rede & Backups:** `qr-cash-api.conf` impõe TLS 1.3, rate limiting específico em `/api/v1/auth/` e headers de segurança (`X-Frame-Options`, `X-Content-Type-Options`); `backup_mysql.sh` usa variáveis de ambiente sem expor senha em código.
-
-## Controles Pendentes de Provisionamento / Fases Futuras (Fases 04–13)
-- **Ativação em VPS Real:** Subir o projeto Laravel completo com `composer install`, chaves em produção e verificação real do token Google Play Integrity (`PLAY_INTEGRITY_ENFORCED=true`).
-- **Antifraude Fiscal Server-Side (Fase 04):** Unicidade real de `access_key_hash`, validação temporal de emissão, consulta de CNPJ ativo e limites de frequência por UF/SEFAZ.
-- **Antifraude em Indicações (Fase 08):** Proibição de autoindicação, análise de dispositivo/IP e exigência de conta verificada + 1ª NFC-e válida para qualificação.
+## 2. Limitações Locais Comunicadas com Transparência
+- Salvaguardas locais (HMAC, AES-GCM, Room `@Transaction`) oferecem proteção consistente contra erros, falhas de aplicativo e edição casual do SQLite, **mas não equivalem a segurança server-side** contra engenharia reversa ou alteração de memória em dispositivos com *root*.
+- A unicidade de notas fiscais e a validação estrutural da NFC-e ocorrem **no dispositivo atual** — sem consulta oficial à SEFAZ e sem bloqueio entre aparelhos diferentes enquanto integrações externas não forem habilitadas.
+- Se o usuário desinstalar o app ou perder o aparelho **sem** exportar um Backup Criptografado, os dados locais não poderão ser recuperados.

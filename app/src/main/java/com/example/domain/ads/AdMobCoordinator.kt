@@ -1,6 +1,6 @@
 package com.example.domain.ads
 
-import com.example.data.remote.AdConfigResponseDto
+import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.CurrencyUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -9,10 +9,16 @@ import kotlinx.coroutines.flow.update
 import java.util.UUID
 
 /**
- * Fase 10: Arquitetura modular de monetização Google AdMob.
- * Mantém separação estrita entre IDs oficiais de teste e produção,
- * consentimento UMP, controle de frequência, cache por formato,
- * prevenção de sobreposição e bloqueio absoluto de recompensa em U$-D.
+ * Arquitetura modular Local-First de monetização Google AdMob (Seção 10).
+ *
+ * - IDs oficiais de teste do AdMob durante desenvolvimento e homologação.
+ * - Consentimento UMP explícito antes de carregar formatos.
+ * - Controle de frequência (cooldown + teto diário), prevenção de sobreposição e cache local.
+ * - Bloqueio estrutural absoluto de recompensa em U$-D: apenas QR-XP (nunca moeda da loja).
+ *
+ * Limitação técnica documentada (Local-First sem backend SSV ativo):
+ * sem servidor SSV em produção, a confirmação ocorre localmente via callback do SDK/adapter,
+ * mantendo rastreabilidade de idAdNetworkTxId para evitar duplicidade local na mesma conta.
  */
 enum class AdFormat(
   val label: String,
@@ -39,6 +45,15 @@ enum class UmpConsentStatus(val label: String) {
   NOT_REQUIRED("UMP não aplicável"),
   DECLINED("Consentimento recusado"),
 }
+
+data class AdLocalPlacementOverride(
+  val format: AdFormat,
+  val enabled: Boolean,
+  val cooldownSeconds: Int,
+  val dailyCap: Int,
+  val rewardAmountXp: Long = 0L,
+  val productionAdUnitId: String = "",
+)
 
 data class AdFormatConfig(
   val format: AdFormat,
@@ -82,24 +97,13 @@ data class AdMobModuleState(
   val isFullscreenAdActive: Boolean = false,
   val loadedFormats: Set<AdFormat> = emptySet(),
   val todayRewardedCount: Int = 0,
-  val rewardedDailyCap: Int = 8,
+  val rewardedDailyCap: Int = EconomyRulesConfig.REWARDED_AD_DAILY_CAP,
   val rewardedCooldownRemainingSec: Long = 0L,
   val lastAdNetworkTxId: String? = null,
-  val configs: Map<AdFormat, AdFormatConfig> = defaultConfigs(),
+  val configs: Map<AdFormat, AdFormatConfig> = EconomyRulesConfig.defaultAdConfigs(),
 ) {
   val canLoadAds: Boolean
     get() = umpStatus == UmpConsentStatus.OBTAINED || umpStatus == UmpConsentStatus.NOT_REQUIRED
-
-  companion object {
-    fun defaultConfigs(): Map<AdFormat, AdFormatConfig> = mapOf(
-      AdFormat.BANNER to AdFormatConfig(AdFormat.BANNER, enabled = true, cooldownSeconds = 0, dailyCap = 100),
-      AdFormat.NATIVE to AdFormatConfig(AdFormat.NATIVE, enabled = true, cooldownSeconds = 0, dailyCap = 100),
-      AdFormat.INTERSTITIAL to AdFormatConfig(AdFormat.INTERSTITIAL, enabled = false, cooldownSeconds = 180, dailyCap = 4),
-      AdFormat.REWARDED to AdFormatConfig(AdFormat.REWARDED, enabled = true, cooldownSeconds = 60, dailyCap = 8, rewardAmount = 80L),
-      AdFormat.REWARDED_INTERSTITIAL to AdFormatConfig(AdFormat.REWARDED_INTERSTITIAL, enabled = false, cooldownSeconds = 120, dailyCap = 4, rewardAmount = 80L),
-      AdFormat.APP_OPEN to AdFormatConfig(AdFormat.APP_OPEN, enabled = false, cooldownSeconds = 300, dailyCap = 3),
-    )
-  }
 }
 
 interface AdMobSdkBridge {
@@ -126,6 +130,33 @@ class AdMobCoordinator(
 
   private val lastImpressionEpochMs = mutableMapOf<AdFormat, Long>()
   private val dailyImpressionCounts = mutableMapOf<AdFormat, Int>()
+  private val processedTxIds = mutableSetOf<String>()
+
+  fun hydrateDailyUsage(
+    todayRewardedCount: Int,
+    lastRewardedEpochMs: Long?,
+    knownTxIds: Set<String> = emptySet(),
+  ) {
+    dailyImpressionCounts[AdFormat.REWARDED] = todayRewardedCount.coerceAtLeast(0)
+    if (lastRewardedEpochMs != null && lastRewardedEpochMs > 0L) {
+      lastImpressionEpochMs[AdFormat.REWARDED] = lastRewardedEpochMs
+    }
+    processedTxIds.clear()
+    processedTxIds.addAll(knownTxIds)
+    val config = _state.value.configs[AdFormat.REWARDED]
+    val cooldownRemaining = if (lastRewardedEpochMs != null && config != null && config.cooldownSeconds > 0) {
+      val elapsed = ((nowEpochMsProvider() - lastRewardedEpochMs) / 1000L).coerceAtLeast(0L)
+      (config.cooldownSeconds - elapsed).coerceAtLeast(0L)
+    } else {
+      0L
+    }
+    _state.update {
+      it.copy(
+        todayRewardedCount = todayRewardedCount.coerceAtLeast(0),
+        rewardedCooldownRemainingSec = cooldownRemaining,
+      )
+    }
+  }
 
   fun syncUmpPreference(consentObtained: Boolean) {
     val nextStatus = if (consentObtained) UmpConsentStatus.OBTAINED else UmpConsentStatus.REQUIRED
@@ -160,27 +191,26 @@ class AdMobCoordinator(
     _state.update { it.copy(loadedFormats = readyFormats) }
   }
 
-  fun applyRemoteConfig(dto: AdConfigResponseDto) {
+  fun applyLocalOverrides(overrides: List<AdLocalPlacementOverride>) {
     val updatedConfigs = _state.value.configs.toMutableMap()
-    dto.placements.forEach { placement ->
-      val format = runCatching { AdFormat.valueOf(placement.format.uppercase()) }.getOrNull() ?: return@forEach
+    overrides.forEach { placement ->
       val safeUnitId = if (_state.value.environment == AdEnvironment.TEST_DEVELOPMENT) {
-        format.officialTestUnitId
+        placement.format.officialTestUnitId
       } else {
-        placement.adUnitId.ifBlank { format.officialTestUnitId }
+        placement.productionAdUnitId.ifBlank { placement.format.officialTestUnitId }
       }
-      updatedConfigs[format] = AdFormatConfig(
-        format = format,
+      updatedConfigs[placement.format] = AdFormatConfig(
+        format = placement.format,
         enabled = placement.enabled,
         cooldownSeconds = placement.cooldownSeconds.coerceAtLeast(0),
         dailyCap = placement.dailyCap.coerceAtLeast(1),
         rewardUnit = CurrencyUnit.QR_XP,
-        rewardAmount = placement.rewardAmount.coerceAtLeast(0L),
+        rewardAmount = placement.rewardAmountXp.coerceAtLeast(0L),
         adUnitId = safeUnitId,
       )
     }
 
-    val rewardedCap = updatedConfigs[AdFormat.REWARDED]?.dailyCap ?: 8
+    val rewardedCap = updatedConfigs[AdFormat.REWARDED]?.dailyCap ?: EconomyRulesConfig.REWARDED_AD_DAILY_CAP
     _state.update {
       it.copy(
         configs = updatedConfigs,
@@ -198,7 +228,7 @@ class AdMobCoordinator(
     val config = current.configs[format]
       ?: return AdPlacementDecision.FormatDisabled("Formato ${format.label} não configurado.")
     if (!config.enabled) {
-      return AdPlacementDecision.FormatDisabled("Formato ${format.label} desativado na configuração remota.")
+      return AdPlacementDecision.FormatDisabled("Formato ${format.label} desativado na configuração local.")
     }
     if (format.isFullscreen && current.isFullscreenAdActive) {
       return AdPlacementDecision.OverlapBlocked("Já existe um anúncio em tela cheia em exibição.")
@@ -231,9 +261,19 @@ class AdMobCoordinator(
     _state.update { it.copy(rewardedCooldownRemainingSec = remaining) }
   }
 
-  fun requestRewardedAdPresentation(format: AdFormat = AdFormat.REWARDED): AdRewardOutcome {
+  fun requestRewardedAdPresentation(
+    format: AdFormat = AdFormat.REWARDED,
+    externalCallbackTxId: String? = null,
+  ): AdRewardOutcome {
     require(format == AdFormat.REWARDED || format == AdFormat.REWARDED_INTERSTITIAL) {
       "Apenas formatos recompensados podem conceder QR-XP."
+    }
+
+    val txId = externalCallbackTxId?.trim()?.takeIf { it.isNotBlank() }
+      ?: "admob-local-${UUID.randomUUID()}"
+
+    if (processedTxIds.contains(txId)) {
+      return AdRewardOutcome.Blocked("Transação de anúncio já contabilizada localmente (duplicidade bloqueada).")
     }
 
     when (val decision = evaluatePlacement(format)) {
@@ -259,10 +299,10 @@ class AdMobCoordinator(
     }
 
     val nowMs = nowEpochMsProvider()
+    processedTxIds.add(txId)
     lastImpressionEpochMs[format] = nowMs
     val updatedCount = (dailyImpressionCounts[format] ?: 0) + 1
     dailyImpressionCounts[format] = updatedCount
-    val txId = "admob-ssv-${UUID.randomUUID()}"
 
     _state.update { current ->
       current.copy(
@@ -275,7 +315,7 @@ class AdMobCoordinator(
 
     return AdRewardOutcome.Credited(
       adNetworkTxId = txId,
-      rewardXp = config.rewardAmount.coerceAtLeast(80L),
+      rewardXp = config.rewardAmount.coerceAtLeast(EconomyRulesConfig.REWARDED_AD_XP_REWARD),
       format = format,
     )
   }

@@ -103,7 +103,6 @@ fun ScanScreen(
   hapticsEnabled: Boolean,
   lastScannedReceipt: FiscalReceipt?,
   onSubmitFiscalPayload: (rawPayloadOrKey: String, merchantNameOverride: String?, purchaseCentsOverride: Long?) -> Unit,
-  onTriggerDemoScan: (merchantName: String, purchaseCents: Long, accessKey: String, uf: String) -> Unit,
   onDismissReward: () -> Unit,
   onNavigateWallet: () -> Unit,
   contentPadding: PaddingValues,
@@ -165,16 +164,16 @@ fun ScanScreen(
     return "$prefix43$dv"
   }
 
-  fun runDemoScan() {
+  fun runSampleValidScan() {
     if (isProcessing) return
     scope.launch {
       isProcessing = true
-      delay(850)
+      delay(450)
       isProcessing = false
       if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
       val sampleKey = generateSampleValidKey(demoCounter)
       demoCounter += 1
-      onTriggerDemoScan("Supermercado Estrela", 24_600L, sampleKey, "SP")
+      onSubmitFiscalPayload(sampleKey, "Supermercado Estrela", 24_600L)
     }
   }
 
@@ -412,7 +411,7 @@ fun ScanScreen(
       }
 
       Button(
-        onClick = { runDemoScan() },
+        onClick = { runSampleValidScan() },
         enabled = !isProcessing,
         modifier = Modifier
           .fillMaxWidth()
@@ -427,7 +426,7 @@ fun ScanScreen(
         Icon(Icons.Filled.QrCodeScanner, contentDescription = null)
         Spacer(modifier = Modifier.width(10.dp))
         Text(
-          text = "Simular NFC-e Válida (R\$ 246,00)",
+          text = "Testar Leitura NFC-e (R\$ 246,00)",
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
         )
@@ -605,13 +604,13 @@ fun ScanScreen(
           Spacer(modifier = Modifier.width(10.dp))
           Column {
             Text(
-              text = "Validação Estrutural NFC-e & Integração SEFAZ",
+              text = "Validação Estrutural Local NFC-e",
               style = MaterialTheme.typography.titleMedium,
               color = colors.textPrimary,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-              text = "Parser real para chaves de 44 dígitos (IBGE UF, CNPJ, modelo 65/59, Módulo-11 e hash SHA-256 anti-duplicidade). O preview usa Camera2 nativo; a leitura automática de pixels aguarda ML Kit Barcode no próximo build online e a consulta fiscal oficial ocorrerá via backend Laravel + SefazAdapterResolver.",
+              text = "Parser real para chaves de 44 dígitos (IBGE UF, CNPJ, modelo 65/59, Módulo-11 e hash SHA-256 anti-duplicidade nesta conta local). O preview usa Camera2 nativo; a validação é estritamente estrutural e local (não consulta SEFAZ em tempo real nem substitui integração fiscal oficial).",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )

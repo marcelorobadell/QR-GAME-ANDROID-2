@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -23,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -35,9 +38,9 @@ import com.example.ui.components.QrCashBottomBar
 import com.example.ui.components.QrCashNavRail
 import com.example.ui.components.QrXpMicrointeractionPulseBanner
 import com.example.ui.components.dispatchQrXpMicrointeractionFeedback
-import kotlinx.coroutines.delay
 import com.example.ui.screens.AchievementsScreen
 import com.example.ui.screens.ActivitiesScreen
+import com.example.ui.screens.AuthGateScreen
 import com.example.ui.screens.ExchangeScreen
 import com.example.ui.screens.FriendsScreen
 import com.example.ui.screens.HistoryScreen
@@ -58,6 +61,7 @@ import com.example.ui.screens.StoreScreen
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.QrCashTheme
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,23 +73,62 @@ class MainActivity : ComponentActivity() {
   }
 }
 
+object AppRouteGatePolicy {
+  val publicRoutes: Set<String> = setOf("splash", "onboarding", "auth", "terms", "privacy", "support")
+  val primaryNavRoutes: Set<String> = setOf("home", "activities", "scan", "rewards", "wallet")
+
+  fun requiresAuthentication(route: String?): Boolean {
+    if (route.isNullOrBlank()) return false
+    return route !in publicRoutes
+  }
+}
+
 @Composable
 fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-  val session by viewModel.session.collectAsStateWithLifecycle()
-  val pendingOutboxCount by viewModel.pendingOutboxCount.collectAsStateWithLifecycle()
-  val isSyncingOrAuthenticating by viewModel.isSyncingOrAuthenticating.collectAsStateWithLifecycle()
+  val authSession by viewModel.authSession.collectAsStateWithLifecycle()
+  val hasRegisteredAccount by viewModel.hasRegisteredAccount.collectAsStateWithLifecycle()
   val ecosystem by viewModel.ecosystem.collectAsStateWithLifecycle()
+  val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+  val pendingBackupEnvelopeJson by viewModel.pendingBackupEnvelopeJson.collectAsStateWithLifecycle()
   val adMobState by viewModel.adMobState.collectAsStateWithLifecycle()
   val lastScannedReceipt by viewModel.lastScannedReceipt.collectAsStateWithLifecycle()
   val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
   val xpMicrointeractionEvent by viewModel.xpMicrointeractionEvent.collectAsStateWithLifecycle()
   val haptics = LocalHapticFeedback.current
+  val lifecycleOwner = LocalLifecycleOwner.current
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = backStackEntry?.destination?.route ?: "splash"
   val snackbarHostState = remember { SnackbarHostState() }
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> viewModel.onAppForegrounded()
+        Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // Strict Auth Gate protecting all non-public destinations
+  LaunchedEffect(currentRoute, authSession.isReadyAndUnlocked) {
+    if (AppRouteGatePolicy.requiresAuthentication(currentRoute) && !authSession.isReadyAndUnlocked) {
+      navController.navigate("auth") {
+        popUpTo(0) { inclusive = true }
+        launchSingleTop = true
+      }
+    } else if (currentRoute == "auth" && authSession.isReadyAndUnlocked) {
+      navController.navigate("home") {
+        popUpTo("auth") { inclusive = true }
+        launchSingleTop = true
+      }
+    }
+  }
 
   LaunchedEffect(feedbackMessage) {
     feedbackMessage?.let { msg ->
@@ -107,20 +150,27 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
     }
   }
 
-  val primaryNavRoutes = remember { setOf("home", "activities", "scan", "rewards", "wallet") }
-  val showPrimaryChrome = currentRoute in primaryNavRoutes
+  val showPrimaryChrome = currentRoute in AppRouteGatePolicy.primaryNavRoutes && authSession.isReadyAndUnlocked
 
   fun navigateSingleTop(route: String) {
+    if (AppRouteGatePolicy.requiresAuthentication(route) && !authSession.isReadyAndUnlocked) {
+      navController.navigate("auth") { launchSingleTop = true }
+      return
+    }
+    viewModel.touchUserActivity()
     navController.navigate(route) {
       launchSingleTop = true
-      if (route in primaryNavRoutes) {
+      if (route in AppRouteGatePolicy.primaryNavRoutes) {
         popUpTo("home") { saveState = true }
         restoreState = true
       }
     }
   }
 
-  QrCashTheme(themeMode = preferences.themeMode) {
+  QrCashTheme(
+    themeMode = preferences.themeMode,
+    activeThemeId = ecosystem.profile.activeThemeId,
+  ) {
     AtmosphericVaultBackground(reducedMotion = preferences.reducedMotion) {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -156,7 +206,11 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                   SplashScreen(
                     reducedMotion = preferences.reducedMotion,
                     onFinished = {
-                      val next = if (preferences.onboardingCompleted) "home" else "onboarding"
+                      val next = when {
+                        !preferences.onboardingCompleted -> "onboarding"
+                        authSession.isReadyAndUnlocked -> "home"
+                        else -> "auth"
+                      }
                       navController.navigate(next) {
                         popUpTo("splash") { inclusive = true }
                       }
@@ -169,10 +223,30 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     reducedMotion = preferences.reducedMotion,
                     onComplete = {
                       viewModel.completeOnboarding()
-                      navController.navigate("home") {
+                      val next = if (authSession.isReadyAndUnlocked) "home" else "auth"
+                      navController.navigate(next) {
                         popUpTo("onboarding") { inclusive = true }
                       }
                     },
+                  )
+                }
+
+                composable("auth") {
+                  AuthGateScreen(
+                    authSession = authSession,
+                    hasRegisteredAccount = hasRegisteredAccount,
+                    biometricAvailability = viewModel.biometricAvailability,
+                    reducedMotion = preferences.reducedMotion,
+                    isBusy = isBusy,
+                    onLogin = viewModel::loginLocalAccount,
+                    onRegister = viewModel::registerLocalAccount,
+                    onUnlockWithPassword = viewModel::unlockWithPassword,
+                    onBiometricSucceeded = viewModel::unlockWithBiometricsSucceeded,
+                    onSignOut = viewModel::signOutSession,
+                    onRequestSuggestedReferralId = viewModel::generateSuggestedReferralId,
+                    onRestoreBackup = viewModel::restoreEncryptedBackup,
+                    onNavigateLegalOrSupport = ::navigateSingleTop,
+                    onShowFeedback = viewModel::postFeedback,
                   )
                 }
 
@@ -192,7 +266,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     ecosystem = ecosystem,
                     reducedMotion = preferences.reducedMotion,
                     onNavigate = ::navigateSingleTop,
-                    onClaimMission = viewModel::claimDemoMission,
+                    onClaimMission = viewModel::claimMission,
                     contentPadding = innerPadding,
                   )
                 }
@@ -203,7 +277,6 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     hapticsEnabled = preferences.hapticsEnabled,
                     lastScannedReceipt = lastScannedReceipt,
                     onSubmitFiscalPayload = viewModel::submitFiscalScan,
-                    onTriggerDemoScan = viewModel::triggerDemoScan,
                     onDismissReward = viewModel::clearLastScannedReceipt,
                     onNavigateWallet = { navigateSingleTop("wallet") },
                     contentPadding = innerPadding,
@@ -214,12 +287,10 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                   RewardsScreen(
                     ecosystem = ecosystem,
                     adMobState = adMobState,
-                    isSyncing = isSyncingOrAuthenticating,
                     reducedMotion = preferences.reducedMotion,
                     onNavigate = ::navigateSingleTop,
                     onGrantUmpConsent = viewModel::grantUmpConsent,
-                    onSimulateRewardedAd = viewModel::simulateRewardedAd,
-                    onSyncCatalog = viewModel::refreshRewardsAndStoreFromServer,
+                    onSimulateRewardedAd = viewModel::triggerRewardedAd,
                     contentPadding = innerPadding,
                   )
                 }
@@ -230,9 +301,6 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     reducedMotion = preferences.reducedMotion,
                     onNavigate = ::navigateSingleTop,
                     contentPadding = innerPadding,
-                    pendingOutboxCount = pendingOutboxCount,
-                    isSyncing = isSyncingOrAuthenticating,
-                    onSyncWallet = viewModel::refreshWalletFromServer,
                   )
                 }
 
@@ -249,7 +317,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     ecosystem = ecosystem,
                     reducedMotion = preferences.reducedMotion,
                     hapticsEnabled = preferences.hapticsEnabled,
-                    onConvert = viewModel::convertDemoQrCoins,
+                    onConvert = viewModel::convertQrCoins,
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
                   )
@@ -268,7 +336,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("missions") {
                   MissionsScreen(
                     ecosystem = ecosystem,
-                    onClaimMission = viewModel::claimDemoMission,
+                    onClaimMission = viewModel::claimMission,
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
                   )
@@ -294,9 +362,8 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                   StoreScreen(
                     ecosystem = ecosystem,
                     reducedMotion = preferences.reducedMotion,
-                    isSyncing = isSyncingOrAuthenticating,
                     onUnlockProduct = viewModel::unlockStoreItem,
-                    onSyncStore = viewModel::refreshRewardsAndStoreFromServer,
+                    onEquipProduct = viewModel::equipStoreItem,
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
                   )
@@ -305,13 +372,16 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("profile") {
                   ProfileScreen(
                     ecosystem = ecosystem,
-                    session = session,
-                    pendingOutboxCount = pendingOutboxCount,
-                    isBusy = isSyncingOrAuthenticating,
+                    authSession = authSession,
+                    isBusy = isBusy,
+                    pendingBackupEnvelopeJson = pendingBackupEnvelopeJson,
                     onUpdateProfile = viewModel::updateProfile,
-                    onAuthenticate = viewModel::authenticateAccount,
+                    onLockSession = viewModel::lockSessionNow,
                     onSignOut = viewModel::signOutSession,
-                    onSyncOutbox = viewModel::syncOutboxNow,
+                    onPrepareBackupExport = viewModel::prepareEncryptedBackupExport,
+                    onClearPendingBackup = viewModel::clearPendingBackupExport,
+                    onRestoreBackup = viewModel::restoreEncryptedBackup,
+                    onShowFeedback = viewModel::postFeedback,
                     onNavigate = ::navigateSingleTop,
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
@@ -321,10 +391,14 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("settings") {
                   SettingsScreen(
                     preferences = preferences,
+                    authSession = authSession,
+                    biometricAvailability = viewModel.biometricAvailability,
                     onSetThemeMode = viewModel::setThemeMode,
                     onSetReducedMotion = viewModel::setReducedMotion,
                     onSetHaptics = viewModel::setHapticsEnabled,
                     onSetSound = viewModel::setSoundEffectsEnabled,
+                    onSetAutoLockMinutes = viewModel::setAutoLockMinutes,
+                    onSetBiometricEnabled = viewModel::setBiometricEnabled,
                     onNavigate = ::navigateSingleTop,
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
@@ -350,9 +424,9 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
 
                 composable("security") {
                   SecurityScreen(
-                    session = session,
-                    pendingOutboxCount = pendingOutboxCount,
-                    onShowFeedback = { viewModel.requestAccountDeletion() },
+                    authSession = authSession,
+                    integrityVerified = ecosystem.integrityVerified,
+                    onDeleteLocalAccount = viewModel::deleteLocalAccount,
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
                   )
@@ -368,10 +442,12 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
 
                 composable("terms") {
                   LegalDocumentScreen(
-                    title = "TERMOS DE UTILIZAÇÃO",
-                    bodyText = "O QR CASH GAME é uma plataforma de gamificação com economia virtual exclusivamente interna baseada na leitura de notas fiscais elegíveis. Não constitui cassino, jogo de azar, instituição financeira, conta bancária ou sistema de recrutamento multinível.\n\n" +
-                      "• QR-COIN e U\$-D são moedas virtuais exclusivas do jogo, sem equivalência em dinheiro real, saques financeiros ou transferências via PIX.\n" +
-                      "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.",
+                    title = "TERMOS DE UTILIZAÇÃO (RASCUNHO INTERNO)",
+                    bodyText = "O QR CASH GAME é uma plataforma Local-First de gamificação com economia virtual exclusivamente interna. Não constitui cassino, jogo de azar, instituição financeira, conta bancária ou recrutamento multinível.\n\n" +
+                      "• QR-COIN e U\$-D são moedas virtuais exclusivas do jogo, sem equivalência em dinheiro real, saques financeiros ou PIX.\n" +
+                      "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.\n" +
+                      "• Os dados da conta ficam armazenados localmente neste aparelho; exporte backups criptografados para portabilidade.\n" +
+                      "• Este texto é técnico/interno e não substitui a publicação jurídica homologada após definição do controlador.",
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
                   )
@@ -379,11 +455,12 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
 
                 composable("privacy") {
                   LegalDocumentScreen(
-                    title = "POLÍTICA DE PRIVACIDADE",
-                    bodyText = "Tratamento transparente em conformidade com a LGPD (Lei 13.709/2018) e diretrizes Google Play:\n\n" +
-                      "• Coleta mínima de dados estritamente necessários à validação fiscal e prevenção a fraudes.\n" +
-                      "• Seleção de imagens via Android Photo Picker sem acesso amplo ao armazenamento.\n" +
-                      "• Direito de acesso, retificação e exclusão definitiva de conta.",
+                    title = "POLÍTICA DE PRIVACIDADE (RASCUNHO INTERNO)",
+                    bodyText = "Arquitetura Local-First orientada à minimização de dados (LGPD Lei 13.709/2018 e políticas Google Play):\n\n" +
+                      "• Credenciais, carteira, histórico fiscal e conquistas permanecem exclusivamente no banco Room do seu dispositivo.\n" +
+                      "• Backups portáteis são protegidos por criptografia AES-256-GCM com senha escolhida por você.\n" +
+                      "• A desinstalação do app sem backup exportado acarreta perda permanente dos dados locais.\n" +
+                      "• Seleção de imagens via Android Photo Picker sem permissões amplas de armazenamento; exclusão local imediata disponível em Segurança.",
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
                   )

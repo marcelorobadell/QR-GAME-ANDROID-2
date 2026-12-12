@@ -3,19 +3,21 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.demo.DemoEcosystemState
-import com.example.data.demo.FiscalScanOutcome
-import com.example.data.demo.ReferralLinkOutcome
-import com.example.data.preferences.SessionSnapshot
+import com.example.data.local.AuthActionOutcome
+import com.example.data.local.BackupOperationOutcome
+import com.example.data.local.FiscalScanOutcome
+import com.example.data.local.LocalEcosystemState
+import com.example.data.local.ReferralLinkOutcome
+import com.example.data.local.StorePurchaseOutcome
+import com.example.data.preferences.LocalAuthSession
 import com.example.data.preferences.UserPreferences
-import com.example.data.remote.AuthRequestDto
-import com.example.data.remote.RegisterRequestDto
+import com.example.data.security.BiometricAvailability
+import com.example.data.security.BiometricUnlockHelper
 import com.example.di.AppContainer
 import com.example.domain.ads.AdFormat
 import com.example.domain.ads.AdMobModuleState
 import com.example.domain.ads.AdRewardOutcome
-import com.example.domain.fiscal.FiscalParseResult
-import com.example.domain.fiscal.NfeQrParser
+import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.FiscalReceipt
 import com.example.domain.model.ThemeMode
 import com.example.ui.components.QrXpMicrointeractionEvent
@@ -33,11 +35,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
 
   private val container = AppContainer(application.applicationContext)
   private val preferencesStore = container.preferencesStore
-  private val sessionTokenStore = container.sessionTokenStore
-  private val localCacheCoordinator = container.localCacheCoordinator
-  private val outboxSyncCoordinator = container.outboxSyncCoordinator
-  private val apiService = container.apiService
-  private val demoRepository = container.ecosystemRepository
+  private val localAuthStore = container.localAuthStore
+  private val repository = container.ecosystemRepository
   private val adMobCoordinator = container.adMobCoordinator
 
   private var cooldownTickerJob: Job? = null
@@ -48,21 +47,18 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     initialValue = UserPreferences(),
   )
 
-  val session: StateFlow<SessionSnapshot> = sessionTokenStore.sessionFlow.stateIn(
+  val authSession: StateFlow<LocalAuthSession> = localAuthStore.sessionFlow.stateIn(
     scope = viewModelScope,
-    started = SharingStarted.WhileSubscribed(5_000),
-    initialValue = SessionSnapshot(),
+    started = SharingStarted.Eagerly,
+    initialValue = LocalAuthSession(),
   )
 
-  val pendingOutboxCount: StateFlow<Int> = outboxSyncCoordinator.pendingCountFlow.stateIn(
-    scope = viewModelScope,
-    started = SharingStarted.WhileSubscribed(5_000),
-    initialValue = 0,
-  )
-
-  val ecosystem: StateFlow<DemoEcosystemState> = demoRepository.state
-  val xpMicrointeractionEvent: StateFlow<QrXpMicrointeractionEvent?> = demoRepository.lastXpEvent
+  val ecosystem: StateFlow<LocalEcosystemState> = repository.state
+  val xpMicrointeractionEvent: StateFlow<QrXpMicrointeractionEvent?> = repository.lastXpEvent
   val adMobState: StateFlow<AdMobModuleState> = adMobCoordinator.state
+
+  private val _hasRegisteredAccount = MutableStateFlow(false)
+  val hasRegisteredAccount: StateFlow<Boolean> = _hasRegisteredAccount.asStateFlow()
 
   private val _lastScannedReceipt = MutableStateFlow<FiscalReceipt?>(null)
   val lastScannedReceipt: StateFlow<FiscalReceipt?> = _lastScannedReceipt.asStateFlow()
@@ -70,13 +66,36 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   private val _feedbackMessage = MutableStateFlow<String?>(null)
   val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
 
-  private val _isSyncingOrAuthenticating = MutableStateFlow(false)
-  val isSyncingOrAuthenticating: StateFlow<Boolean> = _isSyncingOrAuthenticating.asStateFlow()
+  private val _isBusy = MutableStateFlow(false)
+  val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+  private val _pendingBackupEnvelopeJson = MutableStateFlow<String?>(null)
+  val pendingBackupEnvelopeJson: StateFlow<String?> = _pendingBackupEnvelopeJson.asStateFlow()
+
+  val biometricAvailability: BiometricAvailability
+    get() = BiometricUnlockHelper.checkAvailability(getApplication())
 
   init {
     viewModelScope.launch {
-      ecosystem.collectLatest { state ->
-        runCatching { localCacheCoordinator.syncSnapshot(state) }
+      _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
+    }
+    viewModelScope.launch {
+      authSession.collectLatest { session ->
+        val activeId = session.activeAccountId
+        if (!activeId.isNullOrBlank()) {
+          val acct = repository.getAccountSummary(activeId)
+          if (acct == null) {
+            localAuthStore.signOut()
+            repository.setActiveAccountId(null)
+          } else {
+            repository.setActiveAccountId(activeId)
+            val (todayCount, lastTs, txIds) = repository.loadAdUsageForActiveAccount()
+            adMobCoordinator.hydrateDailyUsage(todayCount, lastTs, txIds)
+          }
+        } else {
+          repository.setActiveAccountId(null)
+        }
+        _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
       }
     }
     viewModelScope.launch {
@@ -84,164 +103,200 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
         adMobCoordinator.syncUmpPreference(prefs.umpConsentObtained)
       }
     }
+  }
+
+  fun onAppForegrounded() {
     viewModelScope.launch {
-      session.collectLatest { snapshot ->
-        val savedName = snapshot.displayName
-        val savedHandle = snapshot.handle
-        if (!savedName.isNullOrBlank() && !savedHandle.isNullOrBlank()) {
-          demoRepository.updateDemoProfile(savedName, savedHandle)
-        }
+      val locked = localAuthStore.checkAndApplyAutoLock()
+      if (locked) {
+        _feedbackMessage.value = "Sessão bloqueada automaticamente por inatividade."
       }
     }
   }
 
-  fun setThemeMode(mode: ThemeMode) {
+  fun onAppBackgrounded() {
     viewModelScope.launch {
-      preferencesStore.setThemeMode(mode)
+      localAuthStore.touchActivity()
     }
   }
 
-  fun completeOnboarding() {
+  fun touchUserActivity() {
     viewModelScope.launch {
-      preferencesStore.setOnboardingCompleted(true)
+      localAuthStore.touchActivity()
     }
   }
 
-  fun setReducedMotion(enabled: Boolean) {
+  fun generateSuggestedReferralId(onGenerated: (String) -> Unit) {
     viewModelScope.launch {
-      preferencesStore.setReducedMotion(enabled)
+      onGenerated(repository.generateAvailableReferralId())
     }
   }
 
-  fun setHapticsEnabled(enabled: Boolean) {
-    viewModelScope.launch {
-      preferencesStore.setHapticsEnabled(enabled)
-    }
-  }
-
-  fun setSoundEffectsEnabled(enabled: Boolean) {
-    viewModelScope.launch {
-      preferencesStore.setSoundEffectsEnabled(enabled)
-    }
-  }
-
-  fun updateProfile(displayName: String, handle: String) {
-    val cleanName = displayName.trim()
-    val cleanHandle = handle.trim().let { if (it.startsWith("@")) it else "@$it" }
-    if (cleanName.length < 2 || cleanHandle.length < 3) {
-      _feedbackMessage.value = "Informe um nome (mín. 2 caracteres) e @identificador válidos."
-      return
-    }
-    demoRepository.updateDemoProfile(cleanName, cleanHandle)
-    viewModelScope.launch {
-      sessionTokenStore.updateProfileIdentity(cleanName, cleanHandle)
-      runCatching {
-        val safePayload = org.json.JSONObject()
-          .put("display_name", cleanName)
-          .toString()
-        localCacheCoordinator.enqueueOutboxAction(
-          actionType = "PROFILE_UPDATE",
-          payloadJson = safePayload,
-        )
-      }
-      _feedbackMessage.value = "Perfil atualizado localmente e enfileirado para sincronização."
-    }
-  }
-
-  fun authenticateAccount(
-    isRegister: Boolean,
-    name: String,
-    email: String,
+  fun registerLocalAccount(
+    username: String,
+    displayName: String,
     password: String,
+    desiredReferralId: String?,
+    referredById: String?,
   ) {
-    val cleanEmail = email.trim()
-    val cleanName = name.trim()
-    if (!cleanEmail.contains("@") || password.length < 8 || (isRegister && cleanName.length < 2)) {
-      _feedbackMessage.value = "Preencha e-mail válido e senha com pelo menos 8 caracteres."
-      return
-    }
     viewModelScope.launch {
-      _isSyncingOrAuthenticating.value = true
-      val result = runCatching {
-        if (isRegister) {
-          apiService.register(RegisterRequestDto(name = cleanName, email = cleanEmail, password = password))
-        } else {
-          apiService.login(AuthRequestDto(email = cleanEmail, password = password))
+      _isBusy.value = true
+      val outcome = repository.registerAccount(
+        rawUsername = username,
+        rawDisplayName = displayName,
+        password = password,
+        desiredReferralIdRaw = desiredReferralId,
+        referredByIdRaw = referredById,
+      )
+      _isBusy.value = false
+      when (outcome) {
+        is AuthActionOutcome.Success -> {
+          localAuthStore.setAuthenticatedSession(outcome.accountId)
+          _hasRegisteredAccount.value = true
+          _feedbackMessage.value = outcome.message
+        }
+        is AuthActionOutcome.Failure -> {
+          _feedbackMessage.value = outcome.reason
         }
       }
-      _isSyncingOrAuthenticating.value = false
-      result.onSuccess { auth ->
-        sessionTokenStore.saveSession(
-          userUuid = auth.userUuid,
-          bearerToken = auth.accessToken,
-          email = cleanEmail,
-          displayName = cleanName.ifBlank { null },
-        )
-        val syncResult = outboxSyncCoordinator.drainPendingOutbox()
-        _feedbackMessage.value = "Sessão conectada com sucesso. ${syncResult.message}"
-      }.onFailure {
-        _feedbackMessage.value = "Servidor remoto ainda não provisionado ou inacessível; conta não autenticada no backend."
+    }
+  }
+
+  fun loginLocalAccount(username: String, password: String) {
+    viewModelScope.launch {
+      val session = localAuthStore.currentSession()
+      val remainingLock = session.remainingLockoutSeconds()
+      if (remainingLock > 0L) {
+        _feedbackMessage.value = "Muitas tentativas. Aguarde ${remainingLock}s para tentar novamente."
+        return@launch
       }
+
+      _isBusy.value = true
+      val outcome = repository.verifyLoginCredentials(username, password)
+      _isBusy.value = false
+      when (outcome) {
+        is AuthActionOutcome.Success -> {
+          localAuthStore.setAuthenticatedSession(outcome.accountId)
+          _feedbackMessage.value = outcome.message
+        }
+        is AuthActionOutcome.Failure -> {
+          val afterFail = localAuthStore.recordFailedAttempt()
+          val lockSec = afterFail.remainingLockoutSeconds()
+          _feedbackMessage.value = if (lockSec > 0L) {
+            "Credenciais inválidas. Bloqueio temporário por ${lockSec}s."
+          } else {
+            "${outcome.reason} (${afterFail.failedAttempts}/${EconomyRulesConfig.AUTH_MAX_FAILED_ATTEMPTS})"
+          }
+        }
+      }
+    }
+  }
+
+  fun unlockWithPassword(password: String) {
+    viewModelScope.launch {
+      val session = localAuthStore.currentSession()
+      val activeId = session.activeAccountId
+      if (activeId.isNullOrBlank()) {
+        _feedbackMessage.value = "Nenhuma conta ativa selecionada. Entre com seu usuário."
+        return@launch
+      }
+      val remainingLock = session.remainingLockoutSeconds()
+      if (remainingLock > 0L) {
+        _feedbackMessage.value = "Bloqueio temporário ativo. Aguarde ${remainingLock}s."
+        return@launch
+      }
+      _isBusy.value = true
+      val valid = repository.verifyPasswordForAccount(activeId, password)
+      _isBusy.value = false
+      if (valid) {
+        localAuthStore.unlockSession()
+        _feedbackMessage.value = "Sessão desbloqueada."
+      } else {
+        val afterFail = localAuthStore.recordFailedAttempt()
+        val lockSec = afterFail.remainingLockoutSeconds()
+        _feedbackMessage.value = if (lockSec > 0L) {
+          "Senha incorreta. Bloqueio temporário por ${lockSec}s."
+        } else {
+          "Senha incorreta (${afterFail.failedAttempts}/${EconomyRulesConfig.AUTH_MAX_FAILED_ATTEMPTS})."
+        }
+      }
+    }
+  }
+
+  fun unlockWithBiometricsSucceeded() {
+    viewModelScope.launch {
+      val session = localAuthStore.currentSession()
+      if (!session.activeAccountId.isNullOrBlank()) {
+        localAuthStore.unlockSession()
+        _feedbackMessage.value = "Sessão desbloqueada por biometria."
+      }
+    }
+  }
+
+  fun lockSessionNow() {
+    viewModelScope.launch {
+      localAuthStore.lockSession()
+      _feedbackMessage.value = "Sessão bloqueada manualmente."
     }
   }
 
   fun signOutSession() {
     viewModelScope.launch {
-      sessionTokenStore.clearSession()
+      localAuthStore.signOut()
+      repository.setActiveAccountId(null)
       _feedbackMessage.value = "Sessão encerrada neste dispositivo."
     }
   }
 
-  fun syncOutboxNow() {
+  fun setAutoLockMinutes(minutes: Int) {
     viewModelScope.launch {
-      _isSyncingOrAuthenticating.value = true
-      val result = outboxSyncCoordinator.drainPendingOutbox()
-      _isSyncingOrAuthenticating.value = false
-      _feedbackMessage.value = result.message
-    }
-  }
-
-  fun refreshWalletFromServer() {
-    viewModelScope.launch {
-      if (!session.value.isAuthenticated) {
-        _feedbackMessage.value = "Conecte sua conta no Perfil para sincronizar a carteira com o servidor."
-        return@launch
-      }
-      _isSyncingOrAuthenticating.value = true
-      val outboxResult = outboxSyncCoordinator.drainPendingOutbox()
-      val remoteResult = outboxSyncCoordinator.fetchRemoteWalletSnapshot()
-      _isSyncingOrAuthenticating.value = false
-
-      remoteResult.onSuccess { bundle ->
-        demoRepository.applyRemoteWalletSnapshot(bundle.wallet, bundle.ledgerItems)
-        _feedbackMessage.value = "Carteira e extrato sincronizados com o servidor."
-      }.onFailure {
-        _feedbackMessage.value = outboxResult.message
+      localAuthStore.setAutoLockMinutes(minutes)
+      _feedbackMessage.value = if (minutes == 0) {
+        "Bloqueio automático por inatividade desativado."
+      } else {
+        "Bloqueio automático configurado para $minutes min."
       }
     }
   }
 
-  fun refreshRewardsAndStoreFromServer() {
+  fun setBiometricEnabled(enabled: Boolean) {
     viewModelScope.launch {
-      if (!session.value.isAuthenticated) {
-        _feedbackMessage.value = "Conecte sua conta no Perfil para sincronizar Recompensas e QR Store com o servidor."
+      if (enabled && biometricAvailability != BiometricAvailability.AVAILABLE) {
+        _feedbackMessage.value = "Biometria indisponível ou não cadastrada neste dispositivo."
         return@launch
       }
-      _isSyncingOrAuthenticating.value = true
-      val outboxResult = outboxSyncCoordinator.drainPendingOutbox()
-      val catalogResult = outboxSyncCoordinator.fetchRemoteCatalogSnapshot()
-      _isSyncingOrAuthenticating.value = false
+      localAuthStore.setBiometricEnabled(enabled)
+      _feedbackMessage.value = if (enabled) "Desbloqueio biométrico ativado." else "Desbloqueio biométrico desativado."
+    }
+  }
 
-      catalogResult.onSuccess { bundle ->
-        demoRepository.applyRemoteCatalogSnapshot(
-          remoteRewards = bundle.rewards,
-          remoteStoreProducts = bundle.storeProducts,
-          remoteUsdUnitMicros = bundle.remoteUsdUnitMicros,
-        )
-        bundle.adConfig?.let { adMobCoordinator.applyRemoteConfig(it) }
-        _feedbackMessage.value = "Catálogo de Recompensas e QR Store sincronizado com o servidor."
-      }.onFailure {
-        _feedbackMessage.value = outboxResult.message
+  fun setThemeMode(mode: ThemeMode) {
+    viewModelScope.launch { preferencesStore.setThemeMode(mode) }
+  }
+
+  fun completeOnboarding() {
+    viewModelScope.launch { preferencesStore.setOnboardingCompleted(true) }
+  }
+
+  fun setReducedMotion(enabled: Boolean) {
+    viewModelScope.launch { preferencesStore.setReducedMotion(enabled) }
+  }
+
+  fun setHapticsEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferencesStore.setHapticsEnabled(enabled) }
+  }
+
+  fun setSoundEffectsEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferencesStore.setSoundEffectsEnabled(enabled) }
+  }
+
+  fun updateProfile(displayName: String, handle: String) {
+    viewModelScope.launch {
+      val ok = repository.updateProfile(displayName, handle)
+      _feedbackMessage.value = if (ok) {
+        "Perfil atualizado no banco local Room."
+      } else {
+        "Informe um nome (mín. 2 caracteres) e @identificador válidos."
       }
     }
   }
@@ -252,35 +307,10 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     purchaseCentsOverride: Long? = null,
   ) {
     viewModelScope.launch {
-      val parsedResult = NfeQrParser.parse(rawPayloadOrKey)
-      if (parsedResult is FiscalParseResult.Invalid) {
-        _feedbackMessage.value = parsedResult.reason
-        return@launch
-      }
-      val parsed = (parsedResult as FiscalParseResult.Valid).data
-      val existsInRoom = runCatching {
-        localCacheCoordinator.hasReceiptHash(parsed.accessKeyHash)
-      }.getOrDefault(false)
-      if (existsInRoom) {
-        _feedbackMessage.value = "Nota fiscal já registrada no cache local (duplicidade bloqueada)."
-        return@launch
-      }
-
-      when (val outcome = demoRepository.submitFiscalScan(rawPayloadOrKey, merchantNameOverride, purchaseCentsOverride)) {
+      localAuthStore.touchActivity()
+      when (val outcome = repository.submitFiscalScan(rawPayloadOrKey, merchantNameOverride, purchaseCentsOverride)) {
         is FiscalScanOutcome.Accepted -> {
           _lastScannedReceipt.value = outcome.receipt
-          runCatching {
-            val payload = org.json.JSONObject()
-              .put("uf", outcome.parsed.ufSigla)
-              .put("purchase_cents", outcome.receipt.purchaseAmountCents)
-              .put("access_key", outcome.parsed.accessKey)
-              .put("qr_payload", rawPayloadOrKey.trim())
-              .toString()
-            localCacheCoordinator.enqueueOutboxAction(
-              actionType = "RECEIPT_SCAN",
-              payloadJson = payload,
-            )
-          }
         }
         is FiscalScanOutcome.Duplicate -> {
           _feedbackMessage.value = outcome.reason
@@ -292,104 +322,59 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun triggerDemoScan(
-    merchantName: String = "Supermercado Estrela",
-    purchaseCents: Long = 19_850L,
-    accessKey: String = "35261211222333000181650010000012341000012341",
-    uf: String = "SP",
-  ) {
-    val receipt = demoRepository.simulateDemoReceiptScan(
-      merchantName = merchantName,
-      purchaseCents = purchaseCents,
-      accessKey = accessKey,
-      uf = uf,
-    )
-    _lastScannedReceipt.value = receipt
-    viewModelScope.launch {
-      runCatching {
-        val payload = org.json.JSONObject()
-          .put("uf", uf)
-          .put("purchase_cents", purchaseCents)
-          .put("access_key", accessKey)
-          .put("qr_payload", accessKey)
-          .toString()
-        localCacheCoordinator.enqueueOutboxAction(
-          actionType = "RECEIPT_SCAN",
-          payloadJson = payload,
-        )
-      }
-    }
-  }
-
   fun clearLastScannedReceipt() {
     _lastScannedReceipt.value = null
   }
 
-  fun convertDemoQrCoins(qrCoinsToConvert: Long): Boolean {
-    val ok = demoRepository.simulateDemoConversion(qrCoinsToConvert)
-    _feedbackMessage.value = if (ok) {
-      "Conversão realizada com sucesso!"
-    } else {
-      "Informe uma quantidade válida (mínimo 100.000 QR-COIN recomendado ou saldo suficiente)."
-    }
-    if (ok) {
-      viewModelScope.launch {
-        runCatching {
-          localCacheCoordinator.enqueueOutboxAction(
-            actionType = "EXCHANGE_CONVERT",
-            payloadJson = """{"qr_coin_amount":$qrCoinsToConvert}""",
-          )
-        }
+  fun convertQrCoins(qrCoinsToConvert: Long, onResult: (Boolean) -> Unit = {}) {
+    viewModelScope.launch {
+      localAuthStore.touchActivity()
+      val ok = repository.convertQrCoins(qrCoinsToConvert)
+      _feedbackMessage.value = if (ok) {
+        "Conversão realizada e persistida localmente!"
+      } else {
+        "Informe uma quantidade válida (mínimo 100.000 QR-COIN recomendado ou saldo suficiente)."
       }
+      onResult(ok)
     }
-    return ok
   }
 
-  fun claimDemoMission(missionId: String) {
-    val claimed = demoRepository.claimDemoMission(missionId)
-    if (claimed == null) {
-      _feedbackMessage.value = "Missão indisponível ou já resgatada."
-      return
-    }
-    _feedbackMessage.value = "Recompensa de +${claimed.rewardXp} QR-XP creditada."
+  fun claimMission(missionId: String) {
     viewModelScope.launch {
-      runCatching {
-        val payload = org.json.JSONObject()
-          .put("mission_id", missionId)
-          .toString()
-        localCacheCoordinator.enqueueOutboxAction(
-          actionType = "MISSION_CLAIM",
-          payloadJson = payload,
-        )
+      localAuthStore.touchActivity()
+      val claimed = repository.claimMission(missionId)
+      _feedbackMessage.value = if (claimed != null) {
+        "Recompensa de +${claimed.rewardXp} QR-XP creditada."
+      } else {
+        "Missão indisponível ou já concluída."
       }
     }
   }
 
   fun applyReferralCode(rawCode: String) {
-    when (val outcome = demoRepository.applyReferralCodeLocal(rawCode)) {
-      is ReferralLinkOutcome.Accepted -> {
-        viewModelScope.launch {
-          runCatching {
-            val payload = org.json.JSONObject()
-              .put("referral_code", outcome.normalizedCode)
-              .toString()
-            localCacheCoordinator.enqueueOutboxAction(
-              actionType = "REFERRAL_LINK",
-              payloadJson = payload,
-            )
-          }
-          _feedbackMessage.value = "Código ${outcome.normalizedCode} vinculado e enfileirado. Qualifica após verificação e 1ª NFC-e."
+    viewModelScope.launch {
+      localAuthStore.touchActivity()
+      when (val outcome = repository.linkReferralCode(rawCode)) {
+        is ReferralLinkOutcome.Accepted -> {
+          _feedbackMessage.value = outcome.externalStatusNote
         }
-      }
-      is ReferralLinkOutcome.Rejected -> {
-        _feedbackMessage.value = outcome.reason
+        is ReferralLinkOutcome.Rejected -> {
+          _feedbackMessage.value = outcome.reason
+        }
       }
     }
   }
 
   fun performDailyCheckIn() {
-    demoRepository.triggerDailyCheckIn()
-    _feedbackMessage.value = "Check-in diário concluído! +120 QR-XP."
+    viewModelScope.launch {
+      localAuthStore.touchActivity()
+      val done = repository.performDailyCheckIn()
+      _feedbackMessage.value = if (done) {
+        "Check-in diário concluído! +${EconomyRulesConfig.DAILY_CHECKIN_XP_REWARD} QR-XP."
+      } else {
+        "Check-in de hoje já realizado."
+      }
+    }
   }
 
   fun grantUmpConsent() {
@@ -400,27 +385,26 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun simulateRewardedAd() {
-    when (val outcome = adMobCoordinator.requestRewardedAdPresentation(AdFormat.REWARDED)) {
-      is AdRewardOutcome.Blocked -> {
-        _feedbackMessage.value = outcome.reason
-      }
-      is AdRewardOutcome.Credited -> {
-        demoRepository.simulateRewardedAdForXp(outcome.rewardXp)
-        startAdCooldownTicker()
-        viewModelScope.launch {
-          runCatching {
-            val payload = org.json.JSONObject()
-              .put("ad_network_tx_id", outcome.adNetworkTxId)
-              .put("reward_amount", outcome.rewardXp)
-              .toString()
-            localCacheCoordinator.enqueueOutboxAction(
-              actionType = "AD_REWARD_SSV",
-              payloadJson = payload,
-            )
+  fun triggerRewardedAd() {
+    viewModelScope.launch {
+      localAuthStore.touchActivity()
+      when (val outcome = adMobCoordinator.requestRewardedAdPresentation(AdFormat.REWARDED)) {
+        is AdRewardOutcome.Blocked -> {
+          _feedbackMessage.value = outcome.reason
+        }
+        is AdRewardOutcome.Credited -> {
+          val ok = repository.recordRewardedAdXp(
+            adNetworkTxId = outcome.adNetworkTxId,
+            format = outcome.format,
+            rewardXp = outcome.rewardXp,
+          )
+          startAdCooldownTicker()
+          _feedbackMessage.value = if (ok) {
+            "Vídeo recompensado concluído! +${outcome.rewardXp} QR-XP creditados."
+          } else {
+            "Recompensa de anúncio duplicada bloqueada localmente."
           }
         }
-        _feedbackMessage.value = "Vídeo recompensado concluído! +${outcome.rewardXp} QR-XP creditados."
       }
     }
   }
@@ -436,44 +420,95 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun unlockStoreItem(productId: String) {
-    val ok = demoRepository.unlockDemoStoreProduct(productId)
-    if (ok) {
-      viewModelScope.launch {
-        runCatching {
-          val payload = org.json.JSONObject()
-            .put("product_id", productId)
-            .toString()
-          localCacheCoordinator.enqueueOutboxAction(
-            actionType = "STORE_UNLOCK",
-            payloadJson = payload,
-          )
+    viewModelScope.launch {
+      localAuthStore.touchActivity()
+      when (val outcome = repository.unlockStoreProduct(productId)) {
+        is StorePurchaseOutcome.Purchased -> {
+          _feedbackMessage.value = "${outcome.product.name} adquirido e aplicado com U\$-D!"
+        }
+        is StorePurchaseOutcome.Rejected -> {
+          _feedbackMessage.value = outcome.reason
         }
       }
-      _feedbackMessage.value = "Item adquirido na QR Store com U\$-D e enfileirado para sincronização!"
-    } else {
-      _feedbackMessage.value = "Saldo de U\$-D insuficiente ou item já desbloqueado."
+    }
+  }
+
+  fun equipStoreItem(productId: String) {
+    viewModelScope.launch {
+      localAuthStore.touchActivity()
+      val ok = repository.equipStoreProduct(productId)
+      _feedbackMessage.value = if (ok) {
+        "Personalização aplicada no seu perfil!"
+      } else {
+        "Item ainda não adquirido."
+      }
     }
   }
 
   fun markNotificationsRead() {
-    demoRepository.markAllNotificationsRead()
+    viewModelScope.launch { repository.markAllNotificationsRead() }
   }
 
-  fun requestAccountDeletion() {
+  fun prepareEncryptedBackupExport(passphrase: String) {
     viewModelScope.launch {
-      sessionTokenStore.markAccountDeletionRequested()
-      runCatching {
-        localCacheCoordinator.enqueueOutboxAction(
-          actionType = "ACCOUNT_DELETE_REQUEST",
-          payloadJson = """{"lgpd":true}""",
-        )
+      _isBusy.value = true
+      val outcome = repository.exportEncryptedBackup(passphrase)
+      _isBusy.value = false
+      when (outcome) {
+        is BackupOperationOutcome.ExportReady -> {
+          _pendingBackupEnvelopeJson.value = outcome.encryptedEnvelopeJson
+          _feedbackMessage.value = outcome.summary
+        }
+        is BackupOperationOutcome.Failure -> {
+          _feedbackMessage.value = outcome.reason
+        }
+        is BackupOperationOutcome.Imported -> Unit
       }
-      _feedbackMessage.value = "Solicitação de exclusão de conta registrada (LGPD)."
+    }
+  }
+
+  fun clearPendingBackupExport() {
+    _pendingBackupEnvelopeJson.value = null
+  }
+
+  fun restoreEncryptedBackup(envelopeJson: String, passphrase: String) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val outcome = repository.importEncryptedBackup(envelopeJson, passphrase)
+      _isBusy.value = false
+      when (outcome) {
+        is BackupOperationOutcome.Imported -> {
+          localAuthStore.setAuthenticatedSession(outcome.accountId)
+          _hasRegisteredAccount.value = true
+          _feedbackMessage.value = outcome.message
+        }
+        is BackupOperationOutcome.Failure -> {
+          _feedbackMessage.value = outcome.reason
+        }
+        is BackupOperationOutcome.ExportReady -> Unit
+      }
+    }
+  }
+
+  fun deleteLocalAccount() {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val deleted = repository.deleteActiveAccountLocally()
+      if (deleted) {
+        localAuthStore.signOut()
+        _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
+      }
+      _isBusy.value = false
+      _feedbackMessage.value = if (deleted) {
+        "Todos os dados locais desta conta foram excluídos definitivamente (LGPD)."
+      } else {
+        "Nenhuma conta local ativa para excluir."
+      }
     }
   }
 
   fun clearXpMicrointeractionEvent() {
-    demoRepository.clearLastXpEvent()
+    repository.clearLastXpEvent()
   }
 
   fun postFeedback(message: String) {

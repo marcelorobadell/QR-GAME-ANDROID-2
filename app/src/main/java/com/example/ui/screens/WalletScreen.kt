@@ -35,11 +35,11 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
-import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,7 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.demo.DemoEcosystemState
+import com.example.data.local.LocalEcosystemState
 import com.example.domain.model.CurrencyUnit
 import com.example.domain.model.EconomicConstants
 import com.example.domain.model.ExactEconomyMath
@@ -79,13 +79,10 @@ import com.example.ui.theme.QrCashThemeTokens
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WalletScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   reducedMotion: Boolean,
   onNavigate: (String) -> Unit,
   contentPadding: PaddingValues,
-  pendingOutboxCount: Int = 0,
-  isSyncing: Boolean = false,
-  onSyncWallet: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
   var selectedUnitFilter by remember { mutableStateOf<CurrencyUnit?>(null) }
@@ -124,50 +121,34 @@ fun WalletScreen(
               color = colors.textPrimary,
             )
             Text(
-              text = if (ecosystem.isDemoMode) {
-                "Carteira Digital • Cache Local"
-              } else {
-                "Carteira Digital • Sincronizada"
-              },
+              text = "Carteira Digital • Persistência Local Room",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
           }
 
+          val badgeColor = if (ecosystem.integrityVerified) colors.emeraldCredit else colors.dangerCoral
           Surface(
-            onClick = { if (!isSyncing) onSyncWallet() },
             shape = RoundedCornerShape(50),
             color = colors.deepSurface.copy(alpha = 0.85f),
-            border = BorderStroke(
-              1.dp,
-              if (pendingOutboxCount > 0) colors.goldPrimary.copy(alpha = 0.55f) else colors.cyanNeon.copy(alpha = 0.45f),
-            ),
+            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f)),
             modifier = Modifier
               .align(Alignment.CenterVertically)
-              .minimumInteractiveComponentSize()
-              .testTag("wallet_sync_btn"),
+              .testTag("wallet_integrity_badge"),
           ) {
             Row(
               modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              if (isSyncing) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(16.dp),
-                  strokeWidth = 2.dp,
-                  color = colors.cyanNeon,
-                )
-              } else {
-                Icon(
-                  imageVector = Icons.Filled.Sync,
-                  contentDescription = "Sincronizar carteira e extrato",
-                  tint = if (pendingOutboxCount > 0) colors.goldPrimary else colors.cyanNeon,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
+              Icon(
+                imageVector = if (ecosystem.integrityVerified) Icons.Filled.Shield else Icons.Filled.WarningAmber,
+                contentDescription = "Integridade local",
+                tint = badgeColor,
+                modifier = Modifier.size(16.dp),
+              )
               Text(
-                text = if (pendingOutboxCount > 0) "Sincronizar ($pendingOutboxCount)" else "Sincronizar",
+                text = if (ecosystem.integrityVerified) "Integridade OK" else "Alerta Integridade",
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.textPrimary,
                 maxLines = 1,

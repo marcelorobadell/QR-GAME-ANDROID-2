@@ -1,14 +1,19 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,19 +37,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,15 +79,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.demo.DemoEcosystemState
-import com.example.data.preferences.SessionSnapshot
+import com.example.data.local.LocalEcosystemState
+import com.example.data.preferences.LocalAuthSession
 import com.example.data.preferences.UserPreferences
+import com.example.data.security.BiometricAvailability
+import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.ExactEconomyMath
+import com.example.domain.model.ReceiptStatus
 import com.example.domain.model.ThemeMode
 import com.example.ui.components.GlassVaultSurface
 import com.example.ui.components.QrLevelEmblem
@@ -87,34 +100,86 @@ import com.example.ui.theme.QrCashThemeTokens
 
 @Composable
 fun ProfileScreen(
-  ecosystem: DemoEcosystemState,
-  session: SessionSnapshot,
-  pendingOutboxCount: Int,
+  ecosystem: LocalEcosystemState,
+  authSession: LocalAuthSession,
   isBusy: Boolean,
+  pendingBackupEnvelopeJson: String?,
   onUpdateProfile: (String, String) -> Unit,
-  onAuthenticate: (Boolean, String, String, String) -> Unit,
+  onLockSession: () -> Unit,
   onSignOut: () -> Unit,
-  onSyncOutbox: () -> Unit,
+  onPrepareBackupExport: (String) -> Unit,
+  onClearPendingBackup: () -> Unit,
+  onRestoreBackup: (String, String) -> Unit,
+  onShowFeedback: (String) -> Unit,
   onNavigate: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
+  val context = LocalContext.current
   val colors = QrCashThemeTokens.colors
   val currentTier = ecosystem.levels.firstOrNull { it.level == ecosystem.profile.level } ?: ecosystem.levels.first()
+
   var showEditModal by remember { mutableStateOf(false) }
-  var showAuthModal by remember { mutableStateOf(false) }
+  var showExportBackupModal by remember { mutableStateOf(false) }
+  var restoreEnvelopeJson by remember { mutableStateOf<String?>(null) }
 
   var editName by remember(ecosystem.profile.displayName) { mutableStateOf(ecosystem.profile.displayName) }
   var editHandle by remember(ecosystem.profile.handle) { mutableStateOf(ecosystem.profile.handle) }
+  var exportPassphrase by remember { mutableStateOf("") }
+  var exportPassphraseConfirm by remember { mutableStateOf("") }
+  var restorePassphrase by remember { mutableStateOf("") }
 
-  var authIsRegister by remember { mutableStateOf(false) }
-  var authName by remember { mutableStateOf(ecosystem.profile.displayName) }
-  var authEmail by remember { mutableStateOf(session.userEmail ?: "") }
-  var authPassword by remember { mutableStateOf("") }
+  val createBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json"),
+  ) { uri: Uri? ->
+    val envelope = pendingBackupEnvelopeJson
+    if (uri != null && !envelope.isNullOrBlank()) {
+      val written = runCatching {
+        context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { writer ->
+          writer.write(envelope)
+        }
+        true
+      }.getOrDefault(false)
+      onShowFeedback(
+        if (written) {
+          "Backup criptografado salvo com sucesso no armazenamento escolhido."
+        } else {
+          "Não foi possível gravar o arquivo de backup no destino selecionado."
+        },
+      )
+    } else if (uri == null) {
+      onShowFeedback("Exportação de backup cancelada.")
+    }
+    onClearPendingBackup()
+  }
 
-  BackHandler(enabled = showEditModal || showAuthModal) {
+  val openBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri: Uri? ->
+    if (uri != null) {
+      val content = runCatching {
+        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+      }.getOrNull()
+      if (content.isNullOrBlank()) {
+        onShowFeedback("Não foi possível ler o arquivo de backup selecionado.")
+      } else {
+        restoreEnvelopeJson = content
+        restorePassphrase = ""
+      }
+    }
+  }
+
+  LaunchedEffect(pendingBackupEnvelopeJson) {
+    if (!pendingBackupEnvelopeJson.isNullOrBlank()) {
+      val fileName = "qrcash_backup_${ecosystem.profile.referralCode}.json"
+      createBackupLauncher.launch(fileName)
+    }
+  }
+
+  BackHandler(enabled = showEditModal || showExportBackupModal || restoreEnvelopeJson != null) {
     showEditModal = false
-    showAuthModal = false
+    showExportBackupModal = false
+    restoreEnvelopeJson = null
   }
 
   Box(
@@ -166,7 +231,11 @@ fun ProfileScreen(
             QrLevelEmblem(tier = currentTier, size = 86.dp)
             Spacer(modifier = Modifier.height(10.dp))
             Text(ecosystem.profile.displayName, style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-            Text("${ecosystem.profile.handle} • ${ecosystem.profile.memberSince}", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+            Text(
+              text = "${ecosystem.profile.handle} • ID ${ecosystem.profile.referralCode} • ${ecosystem.profile.memberSince}",
+              style = MaterialTheme.typography.bodyMedium,
+              color = colors.textSecondary,
+            )
             Spacer(modifier = Modifier.height(6.dp))
             Surface(shape = RoundedCornerShape(50), color = colors.cyanNeon.copy(alpha = 0.16f)) {
               Text(
@@ -195,77 +264,123 @@ fun ProfileScreen(
         }
       }
 
-      // Account Session & Outbox Sync Card (Fase 02/03)
+      // Local Vault, Session Control & Encrypted Backup Card
       item {
-        GlassVaultSurface(accentColor = if (session.isAuthenticated) colors.emeraldCredit else colors.electricBlue) {
-          Text("Conta & Sincronização", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        GlassVaultSurface(accentColor = if (ecosystem.integrityVerified) colors.emeraldCredit else colors.dangerCoral) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+              imageVector = Icons.Filled.Shield,
+              contentDescription = null,
+              tint = if (ecosystem.integrityVerified) colors.emeraldCredit else colors.dangerCoral,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Cofre Local & Backup Criptografado", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          }
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = if (session.isAuthenticated) {
-              "Sessão conectada: ${session.userEmail ?: session.userUuid ?: "Autenticada"}"
-            } else {
-              "Modo local demonstrativo ativo. Conecte uma conta quando o servidor Laravel estiver provisionado."
-            },
+            text = "Conta local autenticada • Bloqueio automático: " +
+              if (authSession.autoLockMinutes == 0) "Desativado" else "${authSession.autoLockMinutes} min",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
-            text = "Fila idempotente local: $pendingOutboxCount operação(ões) pendente(s)",
+            text = if (ecosystem.integrityVerified) {
+              "Integridade do saldo Room + HMAC-SHA256: Verificada neste aparelho"
+            } else {
+              "Alerta: Divergência na assinatura HMAC local da carteira"
+            },
             style = MaterialTheme.typography.labelSmall,
-            color = if (pendingOutboxCount > 0) colors.goldPrimary else colors.emeraldCredit,
+            color = if (ecosystem.integrityVerified) colors.emeraldCredit else colors.dangerCoral,
           )
+
+          Spacer(modifier = Modifier.height(10.dp))
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = colors.goldPrimary.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, colors.goldPrimary.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
+              Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = colors.goldPrimary, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "A desinstalação do app ou troca/perda do aparelho apaga os dados locais se você não exportar um arquivo de Backup Criptografado.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+              )
+            }
+          }
+
           Spacer(modifier = Modifier.height(12.dp))
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            if (session.isAuthenticated) {
-              OutlinedButton(
-                onClick = onSignOut,
-                enabled = !isBusy,
-                modifier = Modifier
-                  .weight(1f)
-                  .minimumInteractiveComponentSize()
-                  .testTag("profile_signout_btn"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Sair", maxLines = 1, softWrap = false)
-              }
-            } else {
-              Button(
-                onClick = { showAuthModal = true },
-                enabled = !isBusy,
-                modifier = Modifier
-                  .weight(1f)
-                  .minimumInteractiveComponentSize()
-                  .testTag("profile_auth_btn"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Entrar / Conta", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-              }
-            }
-
-            OutlinedButton(
-              onClick = onSyncOutbox,
+            Button(
+              onClick = {
+                exportPassphrase = ""
+                exportPassphraseConfirm = ""
+                showExportBackupModal = true
+              },
               enabled = !isBusy,
               modifier = Modifier
                 .weight(1f)
                 .minimumInteractiveComponentSize()
-                .testTag("profile_sync_btn"),
+                .testTag("profile_export_backup_btn"),
               shape = RoundedCornerShape(14.dp),
             ) {
-              if (isBusy) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-              } else {
-                Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
-              }
+              Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Sincronizar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              Text("Exportar Backup", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+
+            OutlinedButton(
+              onClick = { openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+              enabled = !isBusy,
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("profile_import_backup_btn"),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Restaurar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedButton(
+              onClick = onLockSession,
+              enabled = !isBusy,
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("profile_lock_btn"),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Bloquear", maxLines = 1, softWrap = false)
+            }
+
+            OutlinedButton(
+              onClick = onSignOut,
+              enabled = !isBusy,
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("profile_signout_btn"),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Sair", maxLines = 1, softWrap = false)
             }
           }
         }
@@ -357,9 +472,9 @@ fun ProfileScreen(
       }
     }
 
-    // Account Login / Register Modal (Fase 03)
+    // Export Encrypted Backup Modal
     AnimatedVisibility(
-      visible = showAuthModal,
+      visible = showExportBackupModal,
       enter = fadeIn() + scaleIn(initialScale = 0.94f),
       exit = fadeOut(),
     ) {
@@ -367,95 +482,143 @@ fun ProfileScreen(
         modifier = Modifier
           .fillMaxSize()
           .background(Color(0xDD060812))
-          .clickable { showAuthModal = false }
+          .clickable { showExportBackupModal = false }
           .padding(24.dp),
         contentAlignment = Alignment.Center,
       ) {
         GlassVaultSurface(
           modifier = Modifier
-            .widthIn(max = 460.dp)
+            .widthIn(max = 450.dp)
             .clickable(enabled = false) {},
-          accentColor = colors.electricBlue,
+          accentColor = colors.goldPrimary,
         ) {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
+          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Exportar Backup Criptografado", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
             Text(
-              text = if (authIsRegister) "Criar Conta" else "Entrar na Conta",
-              style = MaterialTheme.typography.headlineSmall,
-              color = colors.textPrimary,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              FilterChip(
-                selected = !authIsRegister,
-                onClick = { authIsRegister = false },
-                label = { Text("Entrar") },
-              )
-              FilterChip(
-                selected = authIsRegister,
-                onClick = { authIsRegister = true },
-                label = { Text("Criar Conta") },
-              )
-            }
-            if (authIsRegister) {
-              OutlinedTextField(
-                value = authName,
-                onValueChange = { authName = it },
-                label = { Text("Nome completo") },
-                singleLine = true,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("auth_name_input"),
-              )
-            }
-            OutlinedTextField(
-              value = authEmail,
-              onValueChange = { authEmail = it },
-              label = { Text("E-mail") },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("auth_email_input"),
+              text = "Defina uma senha forte (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres) para proteger seu arquivo AES-256-GCM. Guarde essa senha com segurança.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = colors.textSecondary,
             )
             OutlinedTextField(
-              value = authPassword,
-              onValueChange = { authPassword = it },
-              label = { Text("Senha (mín. 8 caracteres)") },
+              value = exportPassphrase,
+              onValueChange = { exportPassphrase = it },
+              label = { Text("Senha do backup") },
               singleLine = true,
               visualTransformation = PasswordVisualTransformation(),
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
               modifier = Modifier
                 .fillMaxWidth()
-                .testTag("auth_password_input"),
+                .testTag("profile_export_passphrase_input"),
+            )
+            OutlinedTextField(
+              value = exportPassphraseConfirm,
+              onValueChange = { exportPassphraseConfirm = it },
+              label = { Text("Confirmar senha") },
+              singleLine = true,
+              visualTransformation = PasswordVisualTransformation(),
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_export_passphrase_confirm_input"),
             )
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               OutlinedButton(
-                onClick = { showAuthModal = false },
-                modifier = Modifier
-                  .weight(1f)
-                  .minimumInteractiveComponentSize(),
+                onClick = { showExportBackupModal = false },
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
               ) {
-                Text("Fechar")
+                Text("Cancelar")
               }
               Button(
                 onClick = {
-                  onAuthenticate(authIsRegister, authName, authEmail, authPassword)
-                  showAuthModal = false
+                  if (exportPassphrase.length < EconomyRulesConfig.MIN_PASSWORD_LENGTH) {
+                    onShowFeedback("A senha do backup deve ter pelo menos ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres.")
+                  } else if (exportPassphrase != exportPassphraseConfirm) {
+                    onShowFeedback("A confirmação da senha não confere.")
+                  } else {
+                    showExportBackupModal = false
+                    onPrepareBackupExport(exportPassphrase)
+                  }
                 },
                 enabled = !isBusy,
                 modifier = Modifier
                   .weight(1f)
                   .minimumInteractiveComponentSize()
-                  .testTag("auth_submit_btn"),
+                  .testTag("profile_export_confirm_btn"),
               ) {
-                Text(if (authIsRegister) "Cadastrar" else "Conectar")
+                Text("Gerar Arquivo")
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Restore Encrypted Backup Passphrase Modal
+    AnimatedVisibility(
+      visible = restoreEnvelopeJson != null,
+      enter = fadeIn() + scaleIn(initialScale = 0.94f),
+      exit = fadeOut(),
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color(0xDD060812))
+          .clickable { restoreEnvelopeJson = null }
+          .padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        GlassVaultSurface(
+          modifier = Modifier
+            .widthIn(max = 440.dp)
+            .clickable(enabled = false) {},
+          accentColor = colors.emeraldCredit,
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Restaurar Backup Local", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
+            Text(
+              text = "Informe a senha usada quando este backup criptografado foi exportado.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = colors.textSecondary,
+            )
+            OutlinedTextField(
+              value = restorePassphrase,
+              onValueChange = { restorePassphrase = it },
+              label = { Text("Senha do backup") },
+              singleLine = true,
+              visualTransformation = PasswordVisualTransformation(),
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_restore_passphrase_input"),
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedButton(
+                onClick = { restoreEnvelopeJson = null },
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+              ) {
+                Text("Cancelar")
+              }
+              Button(
+                onClick = {
+                  val env = restoreEnvelopeJson
+                  if (!env.isNullOrBlank()) {
+                    onRestoreBackup(env, restorePassphrase)
+                    restoreEnvelopeJson = null
+                  }
+                },
+                enabled = restorePassphrase.isNotBlank() && !isBusy,
+                modifier = Modifier
+                  .weight(1f)
+                  .minimumInteractiveComponentSize()
+                  .testTag("profile_restore_confirm_btn"),
+              ) {
+                Text("Restaurar")
               }
             }
           }
@@ -497,10 +660,14 @@ private fun SecondaryMenuRow(
 @Composable
 fun SettingsScreen(
   preferences: UserPreferences,
+  authSession: LocalAuthSession,
+  biometricAvailability: BiometricAvailability,
   onSetThemeMode: (ThemeMode) -> Unit,
   onSetReducedMotion: (Boolean) -> Unit,
   onSetHaptics: (Boolean) -> Unit,
   onSetSound: (Boolean) -> Unit,
+  onSetAutoLockMinutes: (Int) -> Unit,
+  onSetBiometricEnabled: (Boolean) -> Unit,
   onNavigate: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
@@ -546,6 +713,47 @@ fun SettingsScreen(
             Text(mode.label, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
           }
         }
+      }
+    }
+
+    // Local Session Security Controls (Auto-lock & Biometrics)
+    item {
+      GlassVaultSurface(accentColor = colors.goldPrimary) {
+        Text("Bloqueio do Cofre Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+          text = "Tempo de inatividade para bloquear automaticamente a sessão:",
+          style = MaterialTheme.typography.bodyMedium,
+          color = colors.textSecondary,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          EconomyRulesConfig.AUTO_LOCK_MINUTES_OPTIONS.forEach { mins ->
+            val label = if (mins == 0) "Desativado" else "$mins min"
+            FilterChip(
+              selected = authSession.autoLockMinutes == mins,
+              onClick = { onSetAutoLockMinutes(mins) },
+              label = { Text(label) },
+              modifier = Modifier.testTag("settings_autolock_$mins"),
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        ToggleRow(
+          label = when (biometricAvailability) {
+            BiometricAvailability.AVAILABLE -> "Desbloqueio por biometria (opcional)"
+            BiometricAvailability.NOT_ENROLLED_OR_DISABLED -> "Biometria (nenhuma biometria cadastrada no aparelho)"
+            BiometricAvailability.UNSUPPORTED_PLATFORM -> "Biometria (hardware indisponível)"
+          },
+          checked = authSession.biometricEnabled && biometricAvailability == BiometricAvailability.AVAILABLE,
+          testTag = "settings_biometric_toggle",
+          onCheckedChange = onSetBiometricEnabled,
+        )
       }
     }
 
@@ -597,7 +805,7 @@ private fun ToggleRow(
 
 @Composable
 fun NotificationsScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   onMarkAllRead: () -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
@@ -631,15 +839,23 @@ fun NotificationsScreen(
       }
     }
 
-    items(ecosystem.notifications, key = { it.id }) { n ->
-      GlassVaultSurface(accentColor = if (n.isUnread) colors.cyanNeon else colors.glassBorder) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text(n.categoryLabel.uppercase(), style = MaterialTheme.typography.labelSmall, color = colors.cyanNeon)
-          Text(n.timeAgo, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+    if (ecosystem.notifications.isEmpty()) {
+      item {
+        GlassVaultSurface(accentColor = colors.glassBorder) {
+          Text("Nenhuma notificação local registrada ainda.", style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(n.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-        Text(n.message, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+      }
+    } else {
+      items(ecosystem.notifications, key = { it.id }) { n ->
+        GlassVaultSurface(accentColor = if (n.isUnread) colors.cyanNeon else colors.glassBorder) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(n.categoryLabel.uppercase(), style = MaterialTheme.typography.labelSmall, color = colors.cyanNeon)
+            Text(n.timeAgo, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(n.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Text(n.message, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+        }
       }
     }
   }
@@ -647,13 +863,17 @@ fun NotificationsScreen(
 
 @Composable
 fun StatsScreen(
-  ecosystem: DemoEcosystemState,
+  ecosystem: LocalEcosystemState,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
   val colors = QrCashThemeTokens.colors
-  val weeklyPoints = listOf(1200f, 3400f, 2100f, 5690f, 4100f, 8240f, 6200f)
-  val maxVal = weeklyPoints.maxOrNull() ?: 1f
+  val recentReceipts = ecosystem.receipts
+    .filter { it.status == ReceiptStatus.VALIDATED && it.qrCoinAwarded > 0L }
+    .take(7)
+    .reversed()
+  val points = recentReceipts.map { it.qrCoinAwarded.toFloat() }
+  val maxVal = (points.maxOrNull() ?: 1f).coerceAtLeast(1f)
 
   LazyColumn(
     modifier = Modifier
@@ -674,32 +894,40 @@ fun StatsScreen(
 
     item {
       GlassVaultSurface(accentColor = colors.electricBlue) {
-        Text("Acúmulo Semanal de QR-COIN", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Text("Últimas Notas Validadas (QR-COIN)", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Spacer(modifier = Modifier.height(14.dp))
-        Canvas(
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(170.dp),
-        ) {
-          val count = weeklyPoints.size
-          val slotW = size.width / count
-          val barW = slotW * 0.48f
-          weeklyPoints.forEachIndexed { idx, value ->
-            val barH = (value / maxVal) * (size.height * 0.85f)
-            val x = idx * slotW + (slotW - barW) / 2f
-            val y = size.height - barH
-            drawRoundRect(
-              brush = Brush.verticalGradient(listOf(colors.cyanNeon, colors.cyberPurple)),
-              topLeft = Offset(x, y),
-              size = Size(barW, barH),
-              cornerRadius = CornerRadius(10.dp.toPx()),
-            )
+        if (points.isEmpty()) {
+          Text(
+            text = "Escaneie sua primeira nota fiscal para visualizar a distribuição real de QR-COIN.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+          )
+        } else {
+          Canvas(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(170.dp),
+          ) {
+            val count = points.size
+            val slotW = size.width / count
+            val barW = (slotW * 0.48f).coerceAtMost(44.dp.toPx())
+            points.forEachIndexed { idx, value ->
+              val barH = (value / maxVal) * (size.height * 0.85f)
+              val x = idx * slotW + (slotW - barW) / 2f
+              val y = size.height - barH
+              drawRoundRect(
+                brush = Brush.verticalGradient(listOf(colors.cyanNeon, colors.cyberPurple)),
+                topLeft = Offset(x, y),
+                size = Size(barW, barH),
+                cornerRadius = CornerRadius(10.dp.toPx()),
+              )
+            }
           }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-          listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom").forEach { day ->
-            Text(day, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+          Spacer(modifier = Modifier.height(8.dp))
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+            recentReceipts.forEachIndexed { idx, rec ->
+              Text("#${idx + 1} (+${rec.qrCoinAwarded})", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+            }
           }
         }
       }
@@ -707,10 +935,12 @@ fun StatsScreen(
 
     item {
       GlassVaultSurface(accentColor = colors.goldPrimary) {
-        Text("Resumo do Ecossistema", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Text("Resumo do Ecossistema Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Spacer(modifier = Modifier.height(8.dp))
         Text("• Notas fiscais validadas: ${ecosystem.profile.receiptsValidatedCount}", style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
         Text("• Conversões realizadas: ${ecosystem.conversions.size}", style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
+        Text("• Saldo QR-COIN atual: ${ExactEconomyMath.formatInteger(ecosystem.wallet.qrCoinBalance)}", style = MaterialTheme.typography.bodyLarge, color = colors.goldPrimary)
+        Text("• Saldo U\$-D atual: ${ExactEconomyMath.formatUsdUnit(ecosystem.wallet.usdUnitMicros)}", style = MaterialTheme.typography.bodyLarge, color = colors.emeraldCredit)
         Text("• Saldo QR-XP atual: ${ExactEconomyMath.formatInteger(ecosystem.wallet.qrXpBalance)} QR-XP", style = MaterialTheme.typography.bodyLarge, color = colors.cyanNeon)
       }
     }
@@ -719,72 +949,135 @@ fun StatsScreen(
 
 @Composable
 fun SecurityScreen(
-  session: SessionSnapshot,
-  pendingOutboxCount: Int,
-  onShowFeedback: (String) -> Unit,
+  authSession: LocalAuthSession,
+  integrityVerified: Boolean,
+  onDeleteLocalAccount: () -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
   val colors = QrCashThemeTokens.colors
-  LazyColumn(
+  var confirmDeletion by remember { mutableStateOf(false) }
+
+  BackHandler(enabled = confirmDeletion) {
+    confirmDeletion = false
+  }
+
+  Box(
     modifier = Modifier
       .fillMaxSize()
-      .padding(contentPadding)
-      .widthIn(max = 760.dp),
-    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 40.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+      .padding(contentPadding),
   ) {
-    item {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack, modifier = Modifier.testTag("security_back_btn")) {
-          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = colors.textPrimary)
+    LazyColumn(
+      modifier = Modifier
+        .fillMaxSize()
+        .widthIn(max = 760.dp)
+        .align(Alignment.TopCenter),
+      contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 40.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      item {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(onClick = onBack, modifier = Modifier.testTag("security_back_btn")) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = colors.textPrimary)
+          }
+          Text("SEGURANÇA & LGPD", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
         }
-        Text("SEGURANÇA & LGPD", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
+      }
+
+      item {
+        GlassVaultSurface(accentColor = if (integrityVerified) colors.cyanNeon else colors.dangerCoral) {
+          Text("Estado do Cofre Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = "• Sessão local: ${if (authSession.isReadyAndUnlocked) "Desbloqueada (${authSession.activeAccountId})" else "Bloqueada"}\n" +
+              "• Bloqueio automático: ${if (authSession.autoLockMinutes == 0) "Desativado" else "${authSession.autoLockMinutes} minuto(s)"}\n" +
+              "• Integridade HMAC-SHA256 da carteira: ${if (integrityVerified) "Verificada" else "Divergência detectada"}\n" +
+              "• Versão das regras econômicas: ${EconomyRulesConfig.RULE_VERSION}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+          )
+        }
+      }
+
+      item {
+        GlassVaultSurface(accentColor = colors.emeraldCredit) {
+          Text("Proteções Locais e Transparência", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = "• Senha protegida com PBKDF2WithHmacSHA256 e salt aleatório individual.\n" +
+              "• Chave de assinatura HMAC-SHA256 protegida via Android Keystore.\n" +
+              "• Bloqueio temporário contra força bruta (${EconomyRulesConfig.AUTH_MAX_FAILED_ATTEMPTS} tentativas).\n" +
+              "• Prevenção local de duplicidade de chave NFC-e de 44 dígitos no Room.\n" +
+              "• Backup portátil criptografado em AES-256-GCM com verificação SHA-256.\n" +
+              "• Transparência técnica: salvaguardas locais não substituem validação server-side contra adulteração em aparelhos com root.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+          )
+        }
+      }
+
+      item {
+        OutlinedButton(
+          onClick = { confirmDeletion = true },
+          modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("security_delete_account_btn"),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.dangerCoral),
+        ) {
+          Icon(Icons.Filled.DeleteForever, contentDescription = null)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("Excluir Conta Local Definitivamente (LGPD)")
+        }
       }
     }
 
-    item {
-      GlassVaultSurface(accentColor = colors.cyanNeon) {
-        Text("Estado da Sessão e Conformidade", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-          text = "• Sessão: ${if (session.isAuthenticated) "Autenticada (${session.userEmail ?: "Bearer ativo"})" else "Modo local demonstrativo"}\n" +
-            "• Operações pendentes na fila idempotente: $pendingOutboxCount\n" +
-            "• Pedido de exclusão LGPD: ${if (session.accountDeletionRequested) "Registrado neste dispositivo" else "Nenhum pedido ativo"}",
-          style = MaterialTheme.typography.bodyMedium,
-          color = colors.textSecondary,
-        )
-      }
-    }
-
-    item {
-      GlassVaultSurface(accentColor = colors.emeraldCredit) {
-        Text("Arquitetura de Proteção", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-          text = "• Validação 100% server-side com idempotência e prevenção a replay.\n" +
-            "• Hash único para cada chave NFC-e de 44 dígitos.\n" +
-            "• Google Play Integrity e rate limiting por dispositivo.\n" +
-            "• Zero segredos ou chaves privadas incorporados no aplicativo Android.\n" +
-            "• Conformidade LGPD com transparência de coleta e exclusão definitiva de conta.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = colors.textSecondary,
-        )
-      }
-    }
-
-    item {
-      OutlinedButton(
-        onClick = { onShowFeedback("Solicitação de exclusão de conta registrada.") },
+    AnimatedVisibility(
+      visible = confirmDeletion,
+      enter = fadeIn() + scaleIn(initialScale = 0.94f),
+      exit = fadeOut(),
+    ) {
+      Box(
         modifier = Modifier
-          .fillMaxWidth()
-          .minimumInteractiveComponentSize()
-          .testTag("security_delete_account_btn"),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.dangerCoral),
+          .fillMaxSize()
+          .background(Color(0xDD060812))
+          .clickable { confirmDeletion = false }
+          .padding(24.dp),
+        contentAlignment = Alignment.Center,
       ) {
-        Icon(Icons.Filled.DeleteForever, contentDescription = null)
-        Spacer(modifier = Modifier.width(8.dp))
-        Text("Solicitar Exclusão de Conta")
+        GlassVaultSurface(
+          modifier = Modifier
+            .widthIn(max = 440.dp)
+            .clickable(enabled = false) {},
+          accentColor = colors.dangerCoral,
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Confirmar Exclusão Local?", style = MaterialTheme.typography.headlineSmall, color = colors.dangerCoral)
+            Text(
+              text = "Esta ação apaga permanentemente conta, histórico de notas, carteira, conversões e conquistas deste dispositivo. Só poderá recuperar se possuir um Backup Criptografado salvo fora do app.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = colors.textSecondary,
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              OutlinedButton(
+                onClick = { confirmDeletion = false },
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+              ) {
+                Text("Cancelar")
+              }
+              Button(
+                onClick = {
+                  confirmDeletion = false
+                  onDeleteLocalAccount()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = colors.dangerCoral, contentColor = Color.White),
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("security_confirm_delete_btn"),
+              ) {
+                Text("Excluir Tudo")
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -818,12 +1111,13 @@ fun SupportScreen(
 
     item {
       GlassVaultSurface(accentColor = colors.cyanNeon) {
-        Text("Perguntas Frequentes", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Text("Perguntas Frequentes (Local-First)", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-          text = "• Como acumular QR-COIN? Escaneie notas fiscais elegíveis através do leitor NFC-e.\n" +
-            "• Qual a taxa de conversão? 100.000 QR-COIN = 1 U\$-D.\n" +
-            "• QR-XP pode virar dinheiro? Não. QR-XP é exclusivo para progressão, níveis e personalização.",
+          text = "• Como acumular QR-COIN? Leia notas fiscais elegíveis no módulo Escanear.\n" +
+            "• Qual a taxa de conversão? ${ExactEconomyMath.formatInteger(EconomyRulesConfig.QR_COIN_PER_USD_UNIT)} QR-COIN = 1 U\$-D.\n" +
+            "• Onde ficam meus dados? No banco Room local deste aparelho. Exporte backups criptografados no Perfil.\n" +
+            "• QR-XP pode virar U\$-D ou dinheiro? Não. QR-XP é exclusivo para progressão, níveis e conquistas; QR Store usa apenas U\$-D.",
           style = MaterialTheme.typography.bodyMedium,
           color = colors.textSecondary,
         )
@@ -832,7 +1126,7 @@ fun SupportScreen(
 
     item {
       GlassVaultSurface(accentColor = colors.electricBlue) {
-        Text("Abrir Chamado", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Text("Registrar Anotação de Suporte Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
           value = message,
@@ -847,12 +1141,12 @@ fun SupportScreen(
         Button(
           onClick = {
             message = ""
-            onShowFeedback("Mensagem enviada com sucesso para o suporte.")
+            onShowFeedback("Registro de dúvida anotado localmente. O envio remoto será conectado após homologação de suporte externo.")
           },
           enabled = message.isNotBlank(),
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text("Enviar Mensagem")
+          Text("Registrar")
         }
       }
     }

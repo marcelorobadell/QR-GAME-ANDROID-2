@@ -1,34 +1,31 @@
-# 02 — Arquitetura Técnica
+# 02 — Arquitetura Técnica (Local-First)
 
-## 1. Arquitetura Atual do Aplicativo Android (MVVM Modular)
-Estrutura real implementada em `app/src/main/java/com/example/`:
-
-- `di/AppContainer.kt`: Injeção manual de dependências (`UserPreferencesStore`, `SessionTokenStore`, `QrCashDatabase`, `LocalCacheCoordinator`, `QrCashApiService`).
-- `domain/model/EconomyModels.kt`: Entidades imutáveis e aritmética exata (`EconomicConstants`, `ExactEconomyMath` com `Long` em centavos/micros e `BigDecimal` com `RoundingMode.DOWN`; zero `Float`/`Double` no ledger).
+## 1. Arquitetura Atual do Aplicativo Android (`app/src/main/java/com/example/`)
+- `di/AppContainer.kt`: Injeção manual de dependências (`UserPreferencesStore`, `LocalAuthStore`, `LocalCryptoVault`, `QrCashDatabase`, `LocalEcosystemRepository`, `AdMobCoordinator`).
+- `domain/config/EconomyRulesConfig.kt`: Fonte centralizada e versionada (`RULE_VERSION = "v1.0"`) de taxas, parâmetros provisórios/confirmados, recompensas em `QR-XP`, catálogo `QR Store` (`U$-D`), missões, níveis (`01 Bronze` a `10 Supreme`), conquistas e configurações padrão do AdMob.
+- `domain/model/EconomyModels.kt`: Entidades imutáveis e `ExactEconomyMath` com inteiros (`Long` em centavos/micros) e `BigDecimal` com `RoundingMode.DOWN` (zero `Float`/`Double` no domínio monetário virtual).
+- `domain/referrals/ReferralContracts.kt`: Validação estrita `^\d{4,8}$` (`ReferralIdValidator` preservando zeros à esquerda), modelos públicos de registro (`PublicReferralRegistryDocument` sem dados sensíveis) e contrato desacoplado `ReferralRegistryGateway` (`PendingApprovalReferralGateway` enquanto a infraestrutura externa aguarda aprovação).
+- `domain/fiscal/ExternalFiscalContract.kt`: Contrato desacoplado `ExternalFiscalLookupGateway` (`LocalOnlyFiscalLookupGateway`) diferenciando claramente validação estrutural local de confirmação oficial na SEFAZ.
+- `domain/fiscal/NfeQrParser.kt`: Parser determinístico brasileiro (44 dígitos, Módulo-11, CNPJ, tabela UF IBGE, modelos `65`/`59`, URL QR SEFAZ e payload CF-e SAT) + hash SHA-256.
+- `domain/ads/AdMobCoordinator.kt`: Módulo AdMob com 6 formatos, IDs oficiais de teste, consentimento UMP, cooldown, teto diário hidratado do Room, prevenção de sobreposição, deduplicação de `ad_network_tx_id` e bloqueio absoluto de recompensas diferentes de `QR-XP`.
+- `data/security/`:
+  - `LocalCryptoVault.kt`: `PBKDF2WithHmacSHA256` (120.000 iterações + salt aleatório de 16 bytes + comparação constant-time `MessageDigest.isEqual`), `AndroidKeyStoreSecretKeyProvider` (`AES/GCM/NoPadding` 256 bits e `HmacSHA256` para integridade de saldos; `InMemoryTestSecretKeyProvider` restrito a testes JVM), além de envelopamento `AES-256-GCM` + SHA-256 para backups portáteis.
+  - `BiometricUnlockHelper.kt`: Integração opcional com `android.hardware.biometrics.BiometricPrompt` (Android 9+) e fallback gracioso para senha local.
 - `data/preferences/`:
-  - `UserPreferencesStore.kt`: Persistência via DataStore (`ThemeMode`, redução de movimento, resposta tátil, efeitos sonoros e `onboardingCompleted`).
-  - `SessionTokenStore.kt`: Persistência local de sessão (`bearer_token`, `user_uuid`, flag LGPD `account_deletion_requested`).
-- `data/local/`: Cache local Room/KSP (`QrCashDatabase.kt`, `QrCashEntities.kt`, `QrCashDaos.kt`, `LocalCacheCoordinator.kt`) com 4 tabelas (`wallet_cache`, `fiscal_receipts_cache`, `ledger_entries_cache`, `sync_outbox`).
-- `data/remote/`: Contratos de rede (`QrCashApiService.kt`, `ApiDtos.kt`, `NetworkClientFactory.kt` com `SecurityAndIdempotencyInterceptor` injetando `Accept`, `X-App-Version`, `X-Idempotency-Key` e `Authorization`). Utiliza `DEFAULT_STAGING_PLACEHOLDER_URL = "https://api.qrcashgame.invalid/api/v1/"` enquanto não há VPS ativa.
-- `data/sync/`: `OutboxSyncCoordinator.kt` para drenagem idempotente da tabela `sync_outbox` contra `QrCashApiService` com preservação segura de fila em caso de falha ou ausência de servidor.
-- `data/demo/DemoEcosystemRepository.kt`: Repositório em memória isolado com dados demonstrativos para a Fase 01/Blocos 01–03, sincronizado localmente com o `LocalCacheCoordinator`.
-- `ui/QrCashViewModel.kt`: `AndroidViewModel` com `StateFlow` unificado de preferências, sessão, fila `pendingOutboxCount`, ecossistema, recibo escaneado, snackbar e eventos de microinteração `QR-XP`.
-- `ui/theme/`: Design System exclusivo (`Color.kt`, `Type.kt` com `SpaceGrotesk`/`PlusJakartaSans`/`JetBrainsMono`, `Theme.kt` com `QrCashExtendedColors`, `QrCashTheme`, `QrCashShapes`, `QrCashThemeTokens`).
-- `ui/components/`:
-  - `CurrencyVisuals.kt`: `QrCoin3D`, `UsdUnitEmblem`, `QrXpCrystal`.
-  - `PremiumSurfaces.kt`: `AtmosphericVaultBackground`, `GlassVaultSurface`, `AnimatedLongCounter`, `QrLevelEmblem`, `QrCodeMatrixArt`, `QrCashBottomBar`, `QrCashNavRail`.
-  - `MicrointeractionFeedback.kt`: `QrXpMicrointeractionEvent`, `QrXpMicrointeractionPulseBanner`, `dispatchQrXpMicrointeractionFeedback` (vibração + chime acústico opcional via `ToneGenerator`).
-- `ui/screens/`: `22` destinos em Navigation Compose (`SplashOnboardingScreens.kt`, `HomeScreen.kt`, `ActivitiesHubAndGamificationScreens.kt`, `ScanScreen.kt`, `RewardsAndStoreScreens.kt`, `WalletScreen.kt`, `HistoryScreen.kt`, `ExchangeScreen.kt`, `ProfileSettingsAndInfoScreens.kt`).
+  - `UserPreferencesStore.kt`: DataStore de tema (`ThemeMode`), acessibilidade (`reducedMotion`, `hapticsEnabled`, `soundEffectsEnabled`), `onboardingCompleted` e `umpConsentObtained`.
+  - `LocalAuthStore.kt`: DataStore da sessão local (`activeAccountId`, `isSessionUnlocked`, `lastActiveEpochMs`, tentativas falhas/lockout, `autoLockMinutes` e `biometricEnabled`).
+- `data/local/`:
+  - `QrCashDatabase.kt`, `QrCashEntities.kt`, `QrCashDaos.kt`: Banco Room v2 (`qr_cash_game_local.db`) com `11` tabelas `local_*` e `MIGRATION_1_2` explícita sem perda destrutiva.
+  - `LocalBackupSnapshot.kt`: DTOs Moshi (`generateAdapter = true`) de exportação e restauração integral da conta local.
+  - `LocalEcosystemRepository.kt`: Repositório único reativo (`LocalEcosystemState`) executando todas as mutações críticas em `database.withTransaction`, recalculando o digest HMAC-SHA256 da carteira, atualizando missões/conquistas/nível e validando backups importados.
+- `ui/QrCashViewModel.kt`: `AndroidViewModel` coordenando ciclo de vida (`onAppForegrounded`/`onAppBackgrounded`), cadastro/login/desbloqueio, backup SAF, fiscal scan, conversão, store (compra + equipar), missões, indicações e AdMob.
+- `ui/screens/` e `MainActivity.kt`: `23` destinos Compose governados pelo Auth Gate (`AppRouteGatePolicy` + `AuthGateScreen`).
 
-## 2. Investigação Técnica: Integração NFC-e / SEFAZ no Brasil
-As notas fiscais de consumidor eletrônicas (NFC-e modelo 65) e CF-e SAT (SP) possuem particularidades estaduais:
-- **Formato do QR Code:** URL contendo parâmetro `p=<chave44>|<versao>|<tpAmb>|<cscId>|<hash>` (v2) ou query string específica por UF.
-- **Variações Estaduais:** Cada SEFAZ estadual (SEFAZ-SP, SEFAZ-RJ, SEFAZ-MG, SVRS para estados conveniados, SEFAZ-BA etc.) expõe portais HTML de consulta pública distintos, proteção anti-bot (reCAPTCHA/Cloudflare em alguns estados) e layouts de DOM diferentes.
-- **Abordagem Planejada para Fase 04:**
-  1. O app Android apenas extrai a URL/chave de acesso de 44 dígitos via CameraX + ML Kit Barcode Scanning (ainda não integrados) e envia ao backend Laravel.
-  2. O backend (via filas assíncronas e adaptadores por UF / provedores autorizados de consulta fiscal) valida autenticidade, CNPJ do estabelecimento, valor total, data de emissão, status (não cancelada) e unicidade (`UNIQUE(access_key_hash)`).
-  3. **Regra inegociável:** O app Android nunca simula validação SEFAZ como real nem concede créditos reais/dinheiro ao jogador. Toda a economia do aplicativo é exclusivamente virtual e interna.
+## 2. Exceções Externas Permitidas (Diretriz Seção 02)
+1. **Google AdMob:** Único canal financeiro real autorizado para o proprietário do aplicativo; no momento opera com IDs oficiais de teste e bridge modular (`StagingAdMobSdkBridge`) até vinculação do SDK via Maven.
+2. **Sistema de Indicações (`QR Friends`):** Operando localmente nesta etapa, com contrato desacoplado e proposta arquitetural documentada em `docs/08` e `docs/14` aguardando aprovação explícita.
+3. **Consultas Fiscais Externas:** Contrato `ExternalFiscalLookupGateway` pronto para integração futura autorizada por UF; validação atual explicitamente classificada como estrutural local (não simula resposta oficial SEFAZ).
+4. **Conformidade e Segurança:** Integrável via Google Play Integrity / UMP SDK quando habilitado em build com repositórios online.
 
-## 3. Arquitetura de Backend e Infraestrutura (Artefatos no Repositório vs Deploy)
-- **Implementado no repositório (`backend/` e `.github/`):** `composer.json` (Laravel 11 + PHP 8.3 + `bcmath` + Sanctum), `EconomyPrecisionService.php`, `FiscalAccessKeyValidator.php`, `SefazAdapterResolver.php`, `ReceiptSettlementService.php`, middlewares `EnsureIdempotency` e `VerifyPlayIntegrity`, 12 controllers `/api/v1` (`BootstrapController`, `AuthController`, `ProfileController`, `AccountController`, `WalletController`, `ReceiptController`, `ExchangeController`, `GamificationController`, `FriendsController`, `AdMobSsvController`, `RewardsController`, `StoreController`), DDL MySQL (`000001`–`000005`, sem tabela `redemption_requests`), `routes/api.php`, template Nginx TLS 1.3 (`backend/infra/nginx/qr-cash-api.conf`), script de backup MySQL (`backend/infra/scripts/backup_mysql.sh`) e `.github/workflows/android-ci.yml`.
-- **Pendente de implantação e próximas fases:** provisionamento em VPS Linux com domínio real, `WorkManager` periódico no Android, ML Kit + AdMob/UMP SDK via Maven e Painel Administrativo Web com RBAC/2FA voltado exclusivamente à economia virtual interna, `QR Store`, campanhas, antifraude e AdMob (sem módulos financeiros de saque/PIX).
+## 3. Estado do Diretório `backend/`
+O diretório `backend/` (Laravel/MySQL/Nginx) foi **integralmente desacoplado do aplicativo Android** e permanece no repositório apenas como **legado desacoplado em disco**, sem necessidade de execução, VPS ou painel web para o funcionamento do QR CASH GAME.

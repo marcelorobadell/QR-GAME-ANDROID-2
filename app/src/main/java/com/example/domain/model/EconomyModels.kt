@@ -1,5 +1,6 @@
 package com.example.domain.model
 
+import com.example.domain.config.EconomyRulesConfig
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -18,13 +19,13 @@ enum class CurrencyUnit {
 }
 
 object EconomicConstants {
-  const val RULE_VERSION = "v1.0"
-  const val DEMO_CASHBACK_BPS = 200L // 2.00% = 200 basis points
-  const val QR_COIN_PER_USD_UNIT = 100_000L
-  const val MICROS_PER_USD_UNIT = 1_000_000L
-  const val REFERRAL_REWARD_USD_MICROS = 5_000_000L // 5 U$-D
-  const val INTERNAL_GOAL_USD_MICROS = 500_000_000L // 500 U$-D (marco interno em definição)
-  const val QR_COIN_PER_MICRO_USD = 10L // 100,000 / 1,000,000 => 10 micros per 1 QR-COIN
+  const val RULE_VERSION = EconomyRulesConfig.RULE_VERSION
+  const val DEMO_CASHBACK_BPS = EconomyRulesConfig.PROVISIONAL_CASHBACK_BPS
+  const val QR_COIN_PER_USD_UNIT = EconomyRulesConfig.QR_COIN_PER_USD_UNIT
+  const val MICROS_PER_USD_UNIT = EconomyRulesConfig.MICROS_PER_USD_UNIT
+  const val REFERRAL_REWARD_USD_MICROS = EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS
+  const val INTERNAL_GOAL_USD_MICROS = EconomyRulesConfig.INTERNAL_GOAL_USD_MICROS
+  const val QR_COIN_PER_MICRO_USD = EconomyRulesConfig.QR_COIN_PER_MICRO_USD
 }
 
 /**
@@ -36,7 +37,7 @@ object ExactEconomyMath {
 
   fun calculateDemoCashbackQrCoins(
     purchaseAmountCents: Long,
-    cashbackBps: Long = EconomicConstants.DEMO_CASHBACK_BPS,
+    cashbackBps: Long = EconomyRulesConfig.PROVISIONAL_CASHBACK_BPS,
   ): Long {
     if (purchaseAmountCents <= 0L || cashbackBps <= 0L) return 0L
     // Simulation rule: 100 QR-COIN per R$1.00 of eligible cashback base (2% of R$100 = R$2,00 -> 200 * 10 = 2,000 QR-COIN)
@@ -245,6 +246,7 @@ data class StoreProduct(
   val isUnlocked: Boolean,
   val accentHex: Long,
   val isDemoPrice: Boolean = false,
+  val isEquipped: Boolean = false,
 )
 
 data class NotificationItem(
@@ -266,4 +268,10 @@ data class UserProfile(
   val activeFrameName: String,
   val dailyStreakDays: Int,
   val receiptsValidatedCount: Int,
+  val accountId: String = "local-account",
+  val username: String = handle.removePrefix("@"),
+  val activeThemeId: String? = null,
+  val activeEmblemName: String? = null,
+  val activeEffectName: String? = null,
+  val advancedAnalyticsUnlocked: Boolean = false,
 )
