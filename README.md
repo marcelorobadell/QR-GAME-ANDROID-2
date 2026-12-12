@@ -1,11 +1,39 @@
-<div align="center">
+# QR CASH GAME
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Slogan:** *Escaneie. Acumule. Evolua.*
 
-  <h1>Built with AI Studio</h2>
+Plataforma Android nativa (Kotlin + Jetpack Compose) de recompensas digitais gamificadas e economia virtual baseada na leitura de documentos fiscais (NFC-e / CF-e).
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+> **Estado Atual do Projeto (`0.7.0-fase10-fase11`):** **Fases 00 e 01 concluídas** (Blocos 01, 02 e 03), **Fases 02–09 implementadas no código Android e Backend**, e **Fases 10 e 11 implementadas em código/contratos** (`AdMobCoordinator` modular com consentimento UMP persistido, cooldown, cota diária, IDs oficiais de teste e bloqueio de `U$-D`, `AdMobSsvController`, `RewardsController`, `StoreController`, catálogo sincronizável + `AD_REWARD_SSV` e `STORE_UNLOCK` na fila `sync_outbox`). Faltam o provisionamento em VPS real, SDKs Maven online (ML Kit Barcode, WorkManager e Google Mobile Ads SDK) e Fases 12–17.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Navegação da Documentação
 
-</div>
+- [00 - Visão Geral](docs/00%20-%20VISAO%20GERAL.md)
+- [01 - Prompt de Continuação](docs/01%20-%20PROMPT%20DE%20CONTINUACAO.md)
+- [02 - Arquitetura](docs/02%20-%20ARQUITETURA.md)
+- [03 - Roadmap](docs/03%20-%20ROADMAP.md)
+- [04 - Mapeamento Funcional](docs/04%20-%20MAPEAMENTO%20FUNCIONAL.md)
+- [05 - Design System](docs/05%20-%20DESIGN%20SYSTEM.md)
+- [06 - Economia Virtual](docs/06%20-%20ECONOMIA%20VIRTUAL.md)
+- [07 - Banco de Dados](docs/07%20-%20BANCO%20DE%20DADOS.md)
+- [08 - Documentação API](docs/08%20-%20DOCUMENTACAO%20API.md)
+- [09 - Segurança](docs/09%20-%20SEGURANCA.md)
+- [10 - Monetização AdMob](docs/10%20-%20MONETIZACAO%20ADMOB.md)
+- [11 - Conformidade Google Play](docs/11%20-%20CONFORMIDADE%20GOOGLE%20PLAY.md)
+- [12 - Checklist de Homologação](docs/12%20-%20CHECKLIST%20DE%20HOMOLOGACAO.md)
+- [13 - Registro de Implementações](docs/13%20-%20REGISTRO%20DE%20IMPLEMENTACOES.md)
+- [14 - Pendências](docs/14%20-%20PENDENCIAS.md)
+- [15 - Decisões Técnicas](docs/15%20-%20DECISOES%20TECNICAS.md)
+- [16 - Controle de Versões](docs/16%20-%20CONTROLE%20DE%20VERSOES.md)
+
+## Stack Atual (Android + Artefatos Base de Backend)
+
+- **Linguagem Android:** Kotlin + Coroutines / `StateFlow` / `ViewModel`
+- **UI:** Jetpack Compose + Material 3 como base técnica + Design System exclusivo `QrCashTheme`
+- **Tipografia Local:** `Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono` (`app/src/main/res/font/`)
+- **Navegação:** Navigation Compose (`22` destinos: `splash`, `onboarding`, `5` rotas principais com `QrCashBottomBar`/`QrCashNavRail` adaptativos e `15` rotas secundárias)
+- **Persistência Local:** Jetpack DataStore (`UserPreferencesStore` incluindo consentimento UMP, `SessionTokenStore`) e Room/KSP (`QrCashDatabase` com `wallet_cache`, `fiscal_receipts_cache`, `ledger_entries_cache`, `sync_outbox`)
+- **Rede / Contratos REST:** Retrofit + Moshi + OkHttp (`QrCashApiService`, `SecurityAndIdempotencyInterceptor` com `X-Idempotency-Key`) via injeção manual (`AppContainer`)
+- **Monetização Modular (Fase 10):** `AdMobCoordinator` + `StagingAdMobSdkBridge` (6 formatos, consentimento UMP, cooldown, cota diária, IDs oficiais de teste e recompensa exclusivamente em `QR-XP`)
+- **Artefatos Backend & CI/CD:** DDL MySQL 8+ (`backend/database/migrations/000001`–`000004`), rotas `/api/v1` (`backend/routes/api.php`), 13 controllers Laravel (`Bootstrap`, `Auth`, `Profile`, `Account`, `Wallet`, `Receipt`, `Exchange`, `Gamification`, `Friends`, `Redemption`, `AdMobSsv`, `Rewards`, `Store`), serviços (`EconomyPrecisionService`, `FiscalAccessKeyValidator`, `SefazAdapterResolver`, `ReceiptSettlementService`), `backend/.env.example`, Nginx TLS 1.3, backup MySQL e workflow CI (`.github/workflows/android-ci.yml`) — aguardando provisionamento vivo em VPS Linux
+- **Testes Verificados em JVM:** `EconomyMathTest`, `QrXpAndTechFoundationTest`, `NfeQrParserAndFiscalScanTest`, `EconomyGamificationAndFriendsTest`, `AdMobAndRewardsStoreTest`, `ExampleUnitTest` (JUnit 4); `ExampleRobolectricTest` requer download offline-bloqueado do jar SDK 36 neste container

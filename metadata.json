@@ -1,0 +1,6 @@
+{
+  "name": "QR Cash Game",
+  "description": "Plataforma gamificada de recompensas digitais e economia virtual via leitura de notas fiscais. Escaneie. Acumule. Evolua.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

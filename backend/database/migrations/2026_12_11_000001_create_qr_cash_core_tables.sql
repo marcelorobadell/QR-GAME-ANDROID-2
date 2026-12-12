@@ -1,0 +1,147 @@
+-- QR CASH GAME — Fase 02: Schema Inicial MySQL 8+ (InnoDB / UTF8MB4)
+-- Precisão monetária/econômica exclusivamente em inteiros UNSIGNED (zero FLOAT/DOUBLE).
+
+CREATE TABLE IF NOT EXISTS users (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  uuid CHAR(36) NOT NULL UNIQUE,
+  name VARCHAR(120) NOT NULL,
+  email VARCHAR(190) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  cpf_hash CHAR(64) NULL UNIQUE,
+  referral_code VARCHAR(16) NOT NULL UNIQUE,
+  level_number TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  xp_total BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  status ENUM('ACTIVE', 'SUSPENDED', 'DELETION_REQUESTED', 'DELETED') NOT NULL DEFAULT 'ACTIVE',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at TIMESTAMP NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS economic_rule_versions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  version_tag VARCHAR(24) NOT NULL UNIQUE,
+  cashback_bps INT UNSIGNED NOT NULL DEFAULT 200,
+  qr_coin_per_usd_unit BIGINT UNSIGNED NOT NULL DEFAULT 100000,
+  referral_usd_unit_micros BIGINT UNSIGNED NOT NULL DEFAULT 5000000,
+  redemption_goal_micros BIGINT UNSIGNED NOT NULL DEFAULT 500000000,
+  redemptions_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  active_from TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  active_until TIMESTAMP NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO economic_rule_versions (
+  version_tag, cashback_bps, qr_coin_per_usd_unit, referral_usd_unit_micros, redemption_goal_micros, redemptions_enabled
+) VALUES ('v1.0', 200, 100000, 5000000, 500000000, 0)
+ON DUPLICATE KEY UPDATE version_tag = version_tag;
+
+CREATE TABLE IF NOT EXISTS wallets (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  qr_coin_balance BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  usd_unit_micros BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  qr_xp_balance BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_wallets_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS merchants (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  cnpj CHAR(14) NOT NULL UNIQUE,
+  trade_name VARCHAR(160) NOT NULL,
+  category VARCHAR(64) NOT NULL,
+  eligible_cashback_bps INT UNSIGNED NOT NULL DEFAULT 200,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS fiscal_receipts (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  merchant_id BIGINT UNSIGNED NULL,
+  access_key_hash CHAR(64) NOT NULL UNIQUE,
+  uf CHAR(2) NOT NULL,
+  purchase_amount_cents BIGINT UNSIGNED NOT NULL,
+  issued_at TIMESTAMP NULL,
+  status ENUM('PENDING', 'VALIDATED', 'REJECTED') NOT NULL DEFAULT 'PENDING',
+  rejection_reason VARCHAR(255) NULL,
+  qr_coin_awarded BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  rule_version_id BIGINT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_receipts_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_receipts_merchant FOREIGN KEY (merchant_id) REFERENCES merchants(id),
+  CONSTRAINT fk_receipts_rule FOREIGN KEY (rule_version_id) REFERENCES economic_rule_versions(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS ledger_transactions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  idempotency_key VARCHAR(64) NOT NULL UNIQUE,
+  user_id BIGINT UNSIGNED NOT NULL,
+  unit_type ENUM('QR_COIN', 'USD_UNIT', 'QR_XP') NOT NULL,
+  direction ENUM('CREDIT', 'DEBIT') NOT NULL,
+  amount BIGINT UNSIGNED NOT NULL,
+  balance_after BIGINT UNSIGNED NOT NULL,
+  reference_type VARCHAR(48) NOT NULL,
+  reference_id VARCHAR(64) NOT NULL,
+  rule_version_id BIGINT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_ledger_user_created (user_id, created_at),
+  CONSTRAINT fk_ledger_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_ledger_rule FOREIGN KEY (rule_version_id) REFERENCES economic_rule_versions(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS conversions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  idempotency_key VARCHAR(64) NOT NULL UNIQUE,
+  user_id BIGINT UNSIGNED NOT NULL,
+  qr_coin_spent BIGINT UNSIGNED NOT NULL,
+  usd_unit_credited_micros BIGINT UNSIGNED NOT NULL,
+  rate_snapshot VARCHAR(64) NOT NULL,
+  rule_version_id BIGINT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_conversions_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_conversions_rule FOREIGN KEY (rule_version_id) REFERENCES economic_rule_versions(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS referrals (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  referrer_user_id BIGINT UNSIGNED NOT NULL,
+  referred_user_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  device_fingerprint_hash CHAR(64) NOT NULL,
+  status ENUM('PENDING', 'QUALIFIED', 'BLOCKED') NOT NULL DEFAULT 'PENDING',
+  reward_micros BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  qualified_at TIMESTAMP NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_referrals_referrer FOREIGN KEY (referrer_user_id) REFERENCES users(id),
+  CONSTRAINT fk_referrals_referred FOREIGN KEY (referred_user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS ad_reward_logs (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ad_network_tx_id VARCHAR(128) NOT NULL UNIQUE,
+  user_id BIGINT UNSIGNED NOT NULL,
+  reward_unit ENUM('QR_XP') NOT NULL DEFAULT 'QR_XP',
+  reward_amount BIGINT UNSIGNED NOT NULL,
+  verified_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ad_logs_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS redemption_requests (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  idempotency_key VARCHAR(64) NOT NULL UNIQUE,
+  user_id BIGINT UNSIGNED NOT NULL,
+  usd_unit_micros BIGINT UNSIGNED NOT NULL,
+  payout_channel VARCHAR(32) NOT NULL,
+  status ENUM('PENDING_REVIEW', 'APPROVED', 'REJECTED', 'PAID') NOT NULL DEFAULT 'PENDING_REVIEW',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_redemptions_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  actor_type VARCHAR(32) NOT NULL,
+  actor_id BIGINT UNSIGNED NULL,
+  action VARCHAR(80) NOT NULL,
+  metadata_json JSON NULL,
+  ip_address VARCHAR(45) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
