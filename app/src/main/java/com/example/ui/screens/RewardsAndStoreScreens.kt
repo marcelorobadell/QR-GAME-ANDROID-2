@@ -60,9 +60,9 @@ import com.example.domain.ads.AdFormat
 import com.example.domain.ads.AdMobModuleState
 import com.example.domain.model.ExactEconomyMath
 import com.example.domain.model.StoreCategory
-import com.example.ui.components.AnimatedLongCounter
 import com.example.ui.components.GlassVaultSurface
 import com.example.ui.components.QrXpCrystal
+import com.example.ui.components.UsdUnitEmblem
 import com.example.ui.theme.QrCashThemeTokens
 
 @Composable
@@ -151,7 +151,7 @@ fun RewardsScreen(
               }
               Spacer(modifier = Modifier.height(6.dp))
               Text("Temas, Molduras & Efeitos", style = MaterialTheme.typography.titleLarge, color = Color.White)
-              Text("Personalize seu perfil com seus QR-XP", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD6E0FF))
+              Text("Adquira itens virtuais com seus U\$-D", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD6E0FF))
             }
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowForward,
@@ -360,16 +360,34 @@ fun StoreScreen(
             enabled = !isSyncing,
             modifier = Modifier.testTag("store_sync_btn"),
           ) {
-            Icon(Icons.Filled.Sync, contentDescription = "Sincronizar QR Store", tint = colors.cyanNeon)
+            Icon(Icons.Filled.Sync, contentDescription = "Sincronizar QR Store", tint = colors.emeraldCredit)
           }
-          AnimatedLongCounter(
-            targetValue = ecosystem.wallet.qrXpBalance,
-            reducedMotion = reducedMotion,
-            suffix = "QR-XP",
+          UsdUnitEmblem(size = 26.dp, reducedMotion = reducedMotion)
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = ExactEconomyMath.formatUsdUnit(ecosystem.wallet.usdUnitMicros),
             style = MaterialTheme.typography.titleMedium,
-            color = colors.cyanNeon,
+            fontWeight = FontWeight.Bold,
+            color = colors.emeraldCredit,
+            modifier = Modifier.testTag("store_usd_balance"),
           )
         }
+      }
+    }
+
+    item {
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.emeraldCredit.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, colors.emeraldCredit.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = "Compras na QR Store utilizam exclusivamente créditos virtuais U\$-D (preços demonstrativos sujeitos à aprovação da gestão do produto). QR-XP é exclusivo para níveis e progressão.",
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.textSecondary,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        )
       }
     }
 
@@ -387,6 +405,7 @@ fun StoreScreen(
 
     items(products, key = { it.id }) { item ->
       val accent = Color(item.accentHex)
+      val canAfford = ecosystem.wallet.usdUnitMicros >= item.priceUsdMicros
       GlassVaultSurface(accentColor = accent) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -397,12 +416,20 @@ fun StoreScreen(
             Text(item.category.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = accent)
             Text(item.name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
             Text(item.description, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+            if (item.isDemoPrice) {
+              Text(
+                text = "Valor demonstrativo em U\$-D",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(top = 4.dp),
+              )
+            }
           }
           Spacer(modifier = Modifier.width(12.dp))
           if (item.isUnlocked) {
             Surface(shape = RoundedCornerShape(50), color = colors.emeraldCredit.copy(alpha = 0.2f)) {
               Text(
-                text = "Desbloqueado",
+                text = "Adquirido",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.emeraldCredit,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -412,9 +439,12 @@ fun StoreScreen(
             Button(
               onClick = { onUnlockProduct(item.id) },
               modifier = Modifier.testTag("store_unlock_${item.id}"),
-              colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF080A14)),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = if (canAfford) accent else colors.deepSurface,
+                contentColor = if (canAfford) Color(0xFF080A14) else colors.textSecondary,
+              ),
             ) {
-              Text("${ExactEconomyMath.formatInteger(item.priceXp)} QR-XP", fontWeight = FontWeight.Bold)
+              Text(ExactEconomyMath.formatUsdUnit(item.priceUsdMicros), fontWeight = FontWeight.Bold)
             }
           }
         }

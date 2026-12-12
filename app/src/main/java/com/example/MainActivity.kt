@@ -369,9 +369,9 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("terms") {
                   LegalDocumentScreen(
                     title = "TERMOS DE UTILIZAÇÃO",
-                    bodyText = "O QR CASH GAME é uma plataforma de recompensas gamificadas baseada na leitura de notas fiscais elegíveis. Não constitui cassino, jogo de azar, instituição financeira ou sistema de recrutamento multinível.\n\n" +
-                      "• QR-COIN e U\$-D são unidades virtuais do ecossistema sem paridade financeira definida nesta etapa.\n" +
-                      "• QR-XP destina-se exclusivamente à progressão, níveis e personalização interna, jamais resgatável em dinheiro.",
+                    bodyText = "O QR CASH GAME é uma plataforma de gamificação com economia virtual exclusivamente interna baseada na leitura de notas fiscais elegíveis. Não constitui cassino, jogo de azar, instituição financeira, conta bancária ou sistema de recrutamento multinível.\n\n" +
+                      "• QR-COIN e U\$-D são moedas virtuais exclusivas do jogo, sem equivalência em dinheiro real, saques financeiros ou transferências via PIX.\n" +
+                      "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.",
                     onBack = { navController.popBackStack() },
                     contentPadding = innerPadding,
                   )

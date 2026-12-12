@@ -23,7 +23,7 @@ object EconomicConstants {
   const val QR_COIN_PER_USD_UNIT = 100_000L
   const val MICROS_PER_USD_UNIT = 1_000_000L
   const val REFERRAL_REWARD_USD_MICROS = 5_000_000L // 5 U$-D
-  const val REDEMPTION_GOAL_USD_MICROS = 500_000_000L // 500 U$-D
+  const val INTERNAL_GOAL_USD_MICROS = 500_000_000L // 500 U$-D (marco interno em definição)
   const val QR_COIN_PER_MICRO_USD = 10L // 100,000 / 1,000,000 => 10 micros per 1 QR-COIN
 }
 
@@ -58,10 +58,10 @@ object ExactEconomyMath {
     return micros.longValueExact()
   }
 
-  fun redemptionProgressRatio(usdMicros: Long): Float {
+  fun internalGoalProgressRatio(usdMicros: Long): Float {
     if (usdMicros <= 0L) return 0f
     val ratio = BigDecimal.valueOf(usdMicros)
-      .divide(BigDecimal.valueOf(EconomicConstants.REDEMPTION_GOAL_USD_MICROS), 4, RoundingMode.DOWN)
+      .divide(BigDecimal.valueOf(EconomicConstants.INTERNAL_GOAL_USD_MICROS), 4, RoundingMode.DOWN)
     return ratio.toFloat().coerceIn(0f, 1f)
   }
 
@@ -92,7 +92,7 @@ data class WalletSnapshot(
   val usdUnitMicros: Long,
   val qrXpBalance: Long,
   val pendingQrCoin: Long,
-  val isRedemptionUnlocked: Boolean = usdUnitMicros >= EconomicConstants.REDEMPTION_GOAL_USD_MICROS,
+  val hasReachedInternalGoal: Boolean = usdUnitMicros >= EconomicConstants.INTERNAL_GOAL_USD_MICROS,
   val ruleVersion: String = EconomicConstants.RULE_VERSION,
 )
 
@@ -241,9 +241,10 @@ data class StoreProduct(
   val name: String,
   val description: String,
   val category: StoreCategory,
-  val priceXp: Long,
+  val priceUsdMicros: Long,
   val isUnlocked: Boolean,
   val accentHex: Long,
+  val isDemoPrice: Boolean = true,
 )
 
 data class NotificationItem(

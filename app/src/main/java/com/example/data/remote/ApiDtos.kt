@@ -9,8 +9,7 @@ data class BootstrapResponseDto(
   @Json(name = "cashback_bps") val cashbackBps: Long,
   @Json(name = "qr_coin_per_usd_unit") val qrCoinPerUsdUnit: Long,
   @Json(name = "referral_reward_usd_micros") val referralRewardUsdMicros: Long,
-  @Json(name = "redemption_goal_usd_micros") val redemptionGoalUsdMicros: Long,
-  @Json(name = "redemptions_enabled") val redemptionsEnabled: Boolean,
+  @Json(name = "internal_goal_usd_micros") val internalGoalUsdMicros: Long,
 )
 
 @JsonClass(generateAdapter = true)
@@ -59,7 +58,7 @@ data class WalletDto(
   @Json(name = "qr_xp_balance") val qrXpBalance: Long,
   @Json(name = "pending_qr_coin") val pendingQrCoin: Long,
   @Json(name = "rule_version") val ruleVersion: String,
-  @Json(name = "redemption_unlocked") val redemptionUnlocked: Boolean,
+  @Json(name = "internal_goal_reached") val internalGoalReached: Boolean,
 )
 
 @JsonClass(generateAdapter = true)
@@ -113,12 +112,6 @@ data class AdSsvRewardDto(
   @Json(name = "ad_network_tx_id") val adNetworkTxId: String,
   @Json(name = "reward_unit") val rewardUnit: String = "QR_XP",
   @Json(name = "reward_amount") val rewardAmount: Long,
-)
-
-@JsonClass(generateAdapter = true)
-data class RedemptionRequestDto(
-  @Json(name = "usd_unit_micros") val usdUnitMicros: Long,
-  @Json(name = "payout_channel") val payoutChannel: String,
 )
 
 @JsonClass(generateAdapter = true)
@@ -223,14 +216,15 @@ data class StoreProductDto(
   val name: String,
   val description: String,
   val category: String,
-  @Json(name = "price_xp") val priceXp: Long,
+  @Json(name = "price_usd_micros") val priceUsdMicros: Long,
   @Json(name = "accent_hex") val accentHex: String,
   @Json(name = "is_unlocked") val isUnlocked: Boolean,
 )
 
 @JsonClass(generateAdapter = true)
 data class StoreCatalogResponseDto(
-  @Json(name = "qr_xp_balance") val qrXpBalance: Long,
+  @Json(name = "usd_unit_micros") val usdUnitMicros: Long,
+  @Json(name = "is_demo_pricing") val isDemoPricing: Boolean = true,
   val items: List<StoreProductDto>,
 )
 
@@ -238,8 +232,8 @@ data class StoreCatalogResponseDto(
 data class StoreUnlockResponseDto(
   val status: String,
   @Json(name = "product_id") val productId: String,
-  @Json(name = "qr_xp_spent") val qrXpSpent: Long,
-  @Json(name = "qr_xp_balance") val qrXpBalance: Long,
+  @Json(name = "usd_micros_spent") val usdMicrosSpent: Long,
+  @Json(name = "usd_unit_micros") val usdUnitMicros: Long,
   val message: String,
 )
 

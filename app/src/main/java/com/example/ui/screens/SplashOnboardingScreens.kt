@@ -277,7 +277,7 @@ private fun OnboardingStepScan(reducedMotion: Boolean) {
     )
     Spacer(modifier = Modifier.height(12.dp))
     Text(
-      text = "Escaneie o QR Code das suas notas fiscais, acumule QR Coins e troque por recompensas ao atingir a quantidade necessária.",
+      text = "Escaneie o QR Code das suas notas fiscais, acumule QR-COIN, converta em U\$-D e desbloqueie itens exclusivos na QR Store.",
       style = MaterialTheme.typography.bodyLarge,
       color = colors.textSecondary,
       textAlign = TextAlign.Center,
@@ -358,14 +358,14 @@ private fun OnboardingStepEconomy(reducedMotion: Boolean) {
         HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.45f))
         OnboardingEconomyRow(
           unitPrefix = "U\$-D:",
-          description = " unidade virtual (100.000 QR-COIN = 1 U\$-D; meta inicial 500 U\$-D; sem paridade financeira definida nesta fase).",
+          description = " moeda própria do jogo (100.000 QR-COIN = 1 U\$-D), usada exclusivamente na QR Store, sem equivalência em dinheiro real.",
           accentColor = colors.emeraldCredit,
           icon = { UsdUnitEmblem(size = 22.dp, animate = false, reducedMotion = true) },
         )
         HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.45f))
         OnboardingEconomyRow(
           unitPrefix = "QR-XP:",
-          description = " progressão e personalização",
+          description = " experiência para níveis, missões e conquistas.",
           accentColor = colors.cyanNeon,
           icon = { QrXpCrystal(size = 22.dp, animate = false, reducedMotion = true) },
         )

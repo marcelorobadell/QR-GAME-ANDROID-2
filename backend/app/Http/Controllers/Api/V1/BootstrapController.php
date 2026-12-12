@@ -22,8 +22,7 @@ final class BootstrapController
             'cashback_bps' => (int) ($activeRule->cashback_bps ?? EconomyPrecisionService::DEFAULT_CASHBACK_BPS),
             'qr_coin_per_usd_unit' => (int) ($activeRule->qr_coin_per_usd_unit ?? EconomyPrecisionService::QR_COIN_PER_USD_UNIT),
             'referral_reward_usd_micros' => (int) ($activeRule->referral_usd_unit_micros ?? EconomyPrecisionService::REFERRAL_REWARD_USD_MICROS),
-            'redemption_goal_usd_micros' => (int) ($activeRule->redemption_goal_micros ?? EconomyPrecisionService::REDEMPTION_GOAL_USD_MICROS),
-            'redemptions_enabled' => (bool) ($activeRule->redemptions_enabled ?? false),
+            'internal_goal_usd_micros' => (int) ($activeRule->internal_goal_usd_micros ?? EconomyPrecisionService::INTERNAL_GOAL_USD_MICROS),
         ]);
     }
 }

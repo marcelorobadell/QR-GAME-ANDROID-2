@@ -198,7 +198,7 @@ class DemoEcosystemRepository {
         wallet = current.wallet.copy(
           qrCoinBalance = current.wallet.qrCoinBalance - qrCoinsToConvert,
           usdUnitMicros = updatedUsd,
-          isRedemptionUnlocked = updatedUsd >= EconomicConstants.REDEMPTION_GOAL_USD_MICROS,
+          hasReachedInternalGoal = updatedUsd >= EconomicConstants.INTERNAL_GOAL_USD_MICROS,
         ),
         conversions = listOf(
           ConversionRecord(
@@ -320,7 +320,7 @@ class DemoEcosystemRepository {
           LedgerEntry(
             id = "ldg-${UUID.randomUUID().toString().take(6)}",
             title = "Anúncio Recompensado",
-            subtitle = "Apenas QR-XP • Sem vínculo com resgate financeiro",
+            subtitle = "Apenas QR-XP • Exclusivo para progressão",
             unit = CurrencyUnit.QR_XP,
             direction = LedgerDirection.CREDIT,
             amountRaw = safeGain,
@@ -340,12 +340,16 @@ class DemoEcosystemRepository {
   fun unlockDemoStoreProduct(productId: String): Boolean {
     val current = _state.value
     val product = current.storeProducts.find { it.id == productId } ?: return false
-    if (product.isUnlocked || current.wallet.qrXpBalance < product.priceXp) return false
+    if (product.isUnlocked || product.priceUsdMicros <= 0L || current.wallet.usdUnitMicros < product.priceUsdMicros) {
+      return false
+    }
     _state.update { state ->
-      val newXp = state.wallet.qrXpBalance - product.priceXp
-      val newLevel = computeLevel(newXp, state.levels)
+      val newUsdMicros = state.wallet.usdUnitMicros - product.priceUsdMicros
       state.copy(
-        wallet = state.wallet.copy(qrXpBalance = newXp),
+        wallet = state.wallet.copy(
+          usdUnitMicros = newUsdMicros,
+          hasReachedInternalGoal = newUsdMicros >= EconomicConstants.INTERNAL_GOAL_USD_MICROS,
+        ),
         storeProducts = state.storeProducts.map {
           if (it.id == productId) it.copy(isUnlocked = true) else it
         },
@@ -358,21 +362,15 @@ class DemoEcosystemRepository {
           LedgerEntry(
             id = "ldg-${UUID.randomUUID().toString().take(6)}",
             title = "QR Store: ${product.name}",
-            subtitle = "Desbloqueio de ${product.category.label} com QR-XP",
-            unit = CurrencyUnit.QR_XP,
+            subtitle = "Aquisição de ${product.category.label} com U\$-D",
+            unit = CurrencyUnit.USD_UNIT,
             direction = LedgerDirection.DEBIT,
-            amountRaw = product.priceXp,
+            amountRaw = product.priceUsdMicros,
             timestampLabel = "Agora",
           ),
         ) + state.ledger,
       )
     }
-    _lastXpEvent.value = QrXpMicrointeractionEvent(
-      id = UUID.randomUUID().toString(),
-      deltaXp = product.priceXp,
-      sourceLabel = "QR Store: ${product.name}",
-      isDebit = true,
-    )
     return true
   }
 
@@ -441,7 +439,7 @@ class DemoEcosystemRepository {
           usdUnitMicros = walletDto.usdUnitMicros,
           qrXpBalance = walletDto.qrXpBalance,
           pendingQrCoin = walletDto.pendingQrCoin,
-          isRedemptionUnlocked = walletDto.redemptionUnlocked,
+          hasReachedInternalGoal = walletDto.internalGoalReached,
           ruleVersion = walletDto.ruleVersion,
         ),
         ledger = if (mappedLedger.isNotEmpty()) mappedLedger else current.ledger,
@@ -452,7 +450,7 @@ class DemoEcosystemRepository {
   fun applyRemoteCatalogSnapshot(
     remoteRewards: List<RewardOfferDto>,
     remoteStoreProducts: List<StoreProductDto>,
-    remoteQrXpBalance: Long? = null,
+    remoteUsdUnitMicros: Long? = null,
   ) {
     _state.update { current ->
       val mappedRewards = remoteRewards.map { dto ->
@@ -477,20 +475,22 @@ class DemoEcosystemRepository {
           name = dto.name,
           description = dto.description,
           category = category,
-          priceXp = dto.priceXp,
+          priceUsdMicros = dto.priceUsdMicros,
           isUnlocked = dto.isUnlocked,
           accentHex = parsedColor,
+          isDemoPrice = false,
         )
       }
-      val updatedWallet = if (remoteQrXpBalance != null) {
-        current.wallet.copy(qrXpBalance = remoteQrXpBalance)
+      val updatedWallet = if (remoteUsdUnitMicros != null) {
+        current.wallet.copy(
+          usdUnitMicros = remoteUsdUnitMicros,
+          hasReachedInternalGoal = remoteUsdUnitMicros >= EconomicConstants.INTERNAL_GOAL_USD_MICROS,
+        )
       } else {
         current.wallet
       }
-      val newLevel = computeLevel(updatedWallet.qrXpBalance, current.levels)
       current.copy(
         isDemoMode = false,
-        profile = current.profile.copy(level = newLevel.level, levelName = newLevel.name),
         wallet = updatedWallet,
         rewards = if (mappedRewards.isNotEmpty()) mappedRewards else current.rewards,
         storeProducts = if (mappedStore.isNotEmpty()) mappedStore else current.storeProducts,
@@ -538,10 +538,10 @@ class DemoEcosystemRepository {
         ),
         wallet = WalletSnapshot(
           qrCoinBalance = 1_485_200L,
-          usdUnitMicros = 142_500_000L, // 142.50 U$-D of 500 U$-D goal
+          usdUnitMicros = 142_500_000L, // 142.50 U$-D of 500 U$-D internal milestone
           qrXpBalance = 8_420L,
           pendingQrCoin = 4_850L,
-          isRedemptionUnlocked = false,
+          hasReachedInternalGoal = false,
         ),
         dailyCheckInDone = false,
         receipts = listOf(
@@ -744,16 +744,18 @@ class DemoEcosystemRepository {
             benefitBadge = "Moldura Especial",
           ),
         ),
+        // Preços demonstrativos em micros de U$-D (1 U$-D = 1.000.000 micros),
+        // aguardando aprovação definitiva da gestão do produto.
         storeProducts = listOf(
-          StoreProduct("str-1", "Tema Obsidian Gold", "Acentos dourados de alta contraste", StoreCategory.THEME, 1_200L, false, 0xFFFFC857),
-          StoreProduct("str-2", "Moldura Prisma Ciano", "Aura luminosa ao redor do avatar", StoreCategory.FRAME, 800L, true, 0xFF00D9FF),
-          StoreProduct("str-3", "Emblema Titã Cyber", "Distintivo animado de perfil", StoreCategory.EMBLEM, 1_800L, false, 0xFF7938F2),
-          StoreProduct("str-4", "Efeito Chuva de Moedas", "Animação extra na recompensa", StoreCategory.EFFECT, 2_200L, false, 0xFF00E6A0),
-          StoreProduct("str-5", "Analítica Avançada", "Comparativo mensal estendido", StoreCategory.FEATURE, 3_000L, false, 0xFF4268FF),
+          StoreProduct("str-1", "Tema Obsidian Gold", "Acentos dourados de alto contraste", StoreCategory.THEME, 2_000_000L, false, 0xFFFFC857, isDemoPrice = true),
+          StoreProduct("str-2", "Moldura Prisma Ciano", "Aura luminosa ao redor do avatar", StoreCategory.FRAME, 1_500_000L, true, 0xFF00D9FF, isDemoPrice = true),
+          StoreProduct("str-3", "Emblema Titã Cyber", "Distintivo animado de perfil", StoreCategory.EMBLEM, 3_000_000L, false, 0xFF7938F2, isDemoPrice = true),
+          StoreProduct("str-4", "Efeito Chuva de Moedas", "Animação extra na recompensa", StoreCategory.EFFECT, 4_000_000L, false, 0xFF00E6A0, isDemoPrice = true),
+          StoreProduct("str-5", "Analítica Avançada", "Comparativo mensal estendido", StoreCategory.FEATURE, 5_000_000L, false, 0xFF4268FF, isDemoPrice = true),
         ),
         notifications = listOf(
           NotificationItem("not-1", "NFC-e Validada", "Supermercado Horizonte gerou +5.690 QR-COIN.", "Economia", "Há 22 min", true),
-          NotificationItem("not-2", "Meta de Resgate em 28,5%", "Faltam 357,50 U\$-D para desbloquear a central de resgate.", "Carteira", "Ontem", true),
+          NotificationItem("not-2", "Marco de 500 U\$-D em 28,5%", "Você acumulou 142,50 U\$-D na carteira interna. Use U\$-D na QR Store.", "Carteira", "Ontem", true),
           NotificationItem("not-3", "Check-in Diário Disponível", "Mantenha sua sequência de 7 dias e ganhe +120 QR-XP.", "Missões", "Hoje", false),
         ),
       )

@@ -30,12 +30,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,9 +93,9 @@ fun WalletScreen(
   var showRuleDetails by remember { mutableStateOf(false) }
 
   val wallet = ecosystem.wallet
-  val goalMicros = EconomicConstants.REDEMPTION_GOAL_USD_MICROS
+  val goalMicros = EconomicConstants.INTERNAL_GOAL_USD_MICROS
   val remainingMicros = (goalMicros - wallet.usdUnitMicros).coerceAtLeast(0L)
-  val progress = ExactEconomyMath.redemptionProgressRatio(wallet.usdUnitMicros)
+  val progress = ExactEconomyMath.internalGoalProgressRatio(wallet.usdUnitMicros)
   val filteredLedger = ecosystem.ledger.filter { selectedUnitFilter == null || it.unit == selectedUnitFilter }
 
   Box(
@@ -197,7 +197,7 @@ fun WalletScreen(
             .padding(20.dp),
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            // U$-D Main Redemption Unit + Responsive Rule Version Button
+            // U$-D Internal Economy Unit + Responsive Rule Version Button
             FlowRow(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
@@ -346,9 +346,9 @@ fun WalletScreen(
         }
       }
 
-      // 500 U$-D Redemption Unlock Module (Responsive Layout)
+      // 500 U$-D Internal Milestone Module (No real-money withdrawals or PIX; U$-D used in QR Store)
       item {
-        GlassVaultSurface(accentColor = if (wallet.isRedemptionUnlocked) colors.emeraldCredit else colors.goldPrimary) {
+        GlassVaultSurface(accentColor = if (wallet.hasReachedInternalGoal) colors.emeraldCredit else colors.goldPrimary) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -359,7 +359,7 @@ fun WalletScreen(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Icon(
-                imageVector = if (wallet.isRedemptionUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                imageVector = if (wallet.hasReachedInternalGoal) Icons.Filled.LockOpen else Icons.Filled.Lock,
                 contentDescription = null,
                 tint = colors.goldPrimary,
                 modifier = Modifier.size(20.dp),
@@ -367,14 +367,14 @@ fun WalletScreen(
               Spacer(modifier = Modifier.width(8.dp))
               Column {
                 Text(
-                  text = "Central de Resgates",
+                  text = "Marco Interno da Carteira",
                   style = MaterialTheme.typography.titleMedium,
                   color = colors.textPrimary,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text = "Meta: 500 U\$-D",
+                  text = "Meta: 500 U\$-D (uso interno)",
                   style = MaterialTheme.typography.labelSmall,
                   color = colors.goldPrimary,
                   maxLines = 1,
@@ -414,13 +414,13 @@ fun WalletScreen(
             val stackMetrics = maxWidth < 260.dp
             if (stackMetrics) {
               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RedemptionMetricPill(
+                InternalGoalMetricPill(
                   label = "Acumulado",
                   value = ExactEconomyMath.formatUsdUnit(wallet.usdUnitMicros),
                   accent = colors.emeraldCredit,
                   modifier = Modifier.fillMaxWidth(),
                 )
-                RedemptionMetricPill(
+                InternalGoalMetricPill(
                   label = "Faltam",
                   value = ExactEconomyMath.formatUsdUnit(remainingMicros),
                   accent = colors.textPrimary,
@@ -432,13 +432,13 @@ fun WalletScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
-                RedemptionMetricPill(
+                InternalGoalMetricPill(
                   label = "Acumulado",
                   value = ExactEconomyMath.formatUsdUnit(wallet.usdUnitMicros),
                   accent = colors.emeraldCredit,
                   modifier = Modifier.weight(1f),
                 )
-                RedemptionMetricPill(
+                InternalGoalMetricPill(
                   label = "Faltam",
                   value = ExactEconomyMath.formatUsdUnit(remainingMicros),
                   accent = colors.textPrimary,
@@ -450,27 +450,51 @@ fun WalletScreen(
 
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Condições: atingir 500 U\$-D, verificação de conta e aprovação operacional. Equivalência monetária oficial ainda não definida (1 U\$-D ≠ R\$ 1,00 / US\$ 1,00). Arquitetura preparada para integração PIX autorizada.",
+            text = "Economia virtual exclusivamente interna: U\$-D é a moeda própria do jogo (sem equivalência em dinheiro real, saques ou PIX) e pode ser utilizada na QR Store. A finalidade oficial do marco de 500 U\$-D aguarda definição da gestão do produto.",
             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
             color = colors.textSecondary,
           )
           Spacer(modifier = Modifier.height(12.dp))
-          OutlinedButton(
-            onClick = { showUnlockPreview = true },
-            modifier = Modifier
-              .fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("wallet_unlock_preview_btn"),
-            shape = RoundedCornerShape(16.dp),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-              text = "Ver Detalhes do Desbloqueio",
-              maxLines = 1,
-              softWrap = false,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Button(
+              onClick = { onNavigate("store") },
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("wallet_open_store_btn"),
+              shape = RoundedCornerShape(16.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = colors.goldPrimary, contentColor = Color(0xFF080A14)),
+            ) {
+              Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "QR Store",
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            OutlinedButton(
+              onClick = { showUnlockPreview = true },
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("wallet_unlock_preview_btn"),
+              shape = RoundedCornerShape(16.dp),
+            ) {
+              Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "Sobre a Meta",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }
@@ -584,7 +608,7 @@ fun WalletScreen(
             UsdUnitEmblem(size = 96.dp, reducedMotion = reducedMotion)
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-              text = "DESBLOQUEIO DA CARTEIRA",
+              text = "MARCO INTERNO DA CARTEIRA",
               style = MaterialTheme.typography.labelLarge,
               color = colors.emeraldCredit,
             )
@@ -597,7 +621,7 @@ fun WalletScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-              text = "Ao atingir 500 U\$-D com conta verificada e operação habilitada, a central de solicitação de resgate é desbloqueada nesta carteira.",
+              text = "U\$-D é a moeda virtual exclusiva do QR Cash Game, obtida por conversão de QR-COIN e indicações qualificadas, utilizada para adquirir itens na QR Store. Não há saques financeiros ou conversão em dinheiro real; o propósito oficial da meta de 500 U\$-D está reservado para definição da gestão do produto.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
               textAlign = TextAlign.Center,
@@ -614,7 +638,7 @@ fun WalletScreen(
       }
     }
 
-    // Active Economic Rule Version Details Modal (Preserves v1.0 rules unchanged)
+    // Active Economic Rule Version Details Modal
     AnimatedVisibility(
       visible = showRuleDetails,
       enter = fadeIn() + scaleIn(initialScale = 0.92f),
@@ -642,16 +666,16 @@ fun WalletScreen(
               color = colors.cyanNeon,
             )
             Text(
-              text = "Parâmetros Econômicos Ativos",
+              text = "Economia Virtual Interna",
               style = MaterialTheme.typography.headlineSmall,
               color = colors.textPrimary,
             )
             Text(
-              text = "• Cashback de referência: 2% em QR-COIN nas notas elegíveis.\n" +
+              text = "• QR-COIN: moeda de acumulação (2% de cashback de referência nas notas elegíveis).\n" +
                 "• Conversão vigente: 100.000 QR-COIN = 1 U\$-D.\n" +
-                "• Indicação qualificada: 5 U\$-D após verificação e 1ª NFC-e válida.\n" +
-                "• Meta inicial de desbloqueio: 500 U\$-D (sem paridade financeira definida nesta fase).\n" +
-                "• QR-XP: pontuação exclusiva de microinterações e progressão interna, não conversível em dinheiro.",
+                "• U\$-D: moeda própria do jogo (sem equivalência em dinheiro real), usada na QR Store; indicação qualificada concede 5 U\$-D.\n" +
+                "• Marco interno de 500 U\$-D: objetivo preservado aguardando definição oficial de benefícios internos.\n" +
+                "• QR-XP: pontuação exclusiva de experiência, níveis, missões e conquistas (não usada na QR Store).",
               style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
               color = colors.textSecondary,
             )
@@ -673,7 +697,7 @@ fun WalletScreen(
 }
 
 @Composable
-private fun RedemptionMetricPill(
+private fun InternalGoalMetricPill(
   label: String,
   value: String,
   accent: Color,

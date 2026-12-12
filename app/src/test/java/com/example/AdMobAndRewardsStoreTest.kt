@@ -78,8 +78,9 @@ class AdMobAndRewardsStoreTest {
   }
 
   @Test
-  fun `remote catalog snapshot updates rewards and store unlock debits QR-XP idempotently`() {
+  fun `remote catalog snapshot updates rewards and store unlock debits USD-D idempotently without touching QR-XP`() {
     val repo = DemoEcosystemRepository()
+    val initialXp = repo.state.value.wallet.qrXpBalance
     repo.applyRemoteCatalogSnapshot(
       remoteRewards = listOf(
         RewardOfferDto(
@@ -99,27 +100,56 @@ class AdMobAndRewardsStoreTest {
           name = "Tema Cyber API",
           description = "Tema vindo do backend",
           category = "THEME",
-          priceXp = 500L,
+          priceUsdMicros = 5_000_000L,
           accentHex = "#00D9FF",
           isUnlocked = false,
         ),
       ),
-      remoteQrXpBalance = 1_200L,
+      remoteUsdUnitMicros = 12_000_000L,
     )
 
     assertFalse(repo.state.value.isDemoMode)
     assertEquals("rew-api-1", repo.state.value.rewards.first().id)
-    assertEquals(1_200L, repo.state.value.wallet.qrXpBalance)
+    assertEquals(12_000_000L, repo.state.value.wallet.usdUnitMicros)
+    assertEquals(initialXp, repo.state.value.wallet.qrXpBalance)
 
     val unlocked = repo.unlockDemoStoreProduct("str-api-1")
     assertTrue(unlocked)
-    assertEquals(700L, repo.state.value.wallet.qrXpBalance)
+    assertEquals(7_000_000L, repo.state.value.wallet.usdUnitMicros)
+    assertEquals(initialXp, repo.state.value.wallet.qrXpBalance)
     assertTrue(repo.state.value.storeProducts.first().isUnlocked)
     assertEquals(LedgerDirection.DEBIT, repo.state.value.ledger.first().direction)
-    assertEquals(CurrencyUnit.QR_XP, repo.state.value.ledger.first().unit)
+    assertEquals(CurrencyUnit.USD_UNIT, repo.state.value.ledger.first().unit)
+    assertEquals(5_000_000L, repo.state.value.ledger.first().amountRaw)
 
     // Duplicate unlock attempt must fail cleanly
     assertFalse(repo.unlockDemoStoreProduct("str-api-1"))
+    assertEquals(7_000_000L, repo.state.value.wallet.usdUnitMicros)
+  }
+
+  @Test
+  fun `store unlock blocks purchase when USD-D balance is insufficient even with high QR-XP`() {
+    val repo = DemoEcosystemRepository()
+    repo.applyRemoteCatalogSnapshot(
+      remoteRewards = emptyList(),
+      remoteStoreProducts = listOf(
+        StoreProductDto(
+          id = "str-expensive",
+          name = "Emblema Supremo",
+          description = "Item de alto custo interno",
+          category = "EMBLEM",
+          priceUsdMicros = 5_000_000L,
+          accentHex = "#FFC857",
+          isUnlocked = false,
+        ),
+      ),
+      remoteUsdUnitMicros = 1_000_000L,
+    )
+
+    assertTrue(repo.state.value.wallet.qrXpBalance > 1_000L)
+    assertFalse(repo.unlockDemoStoreProduct("str-expensive"))
+    assertEquals(1_000_000L, repo.state.value.wallet.usdUnitMicros)
+    assertFalse(repo.state.value.storeProducts.first { it.id == "str-expensive" }.isUnlocked)
   }
 
   @Test
@@ -135,15 +165,16 @@ class AdMobAndRewardsStoreTest {
     assertEquals(rewards, rewardsAdapter.fromJson(rewardsAdapter.toJson(rewards)))
 
     val store = StoreCatalogResponseDto(
-      qrXpBalance = 2500L,
+      usdUnitMicros = 12_000_000L,
+      isDemoPricing = true,
       items = listOf(
-        StoreProductDto("str-1", "Tema Gold", "Desc", "THEME", 1200L, "#FFC857", false),
+        StoreProductDto("str-1", "Tema Gold", "Desc", "THEME", 2_000_000L, "#FFC857", false),
       ),
     )
     val storeAdapter = moshi.adapter(StoreCatalogResponseDto::class.java)
     assertEquals(store, storeAdapter.fromJson(storeAdapter.toJson(store)))
 
-    val unlock = StoreUnlockResponseDto("ok", "str-1", 1200L, 1300L, "Desbloqueado")
+    val unlock = StoreUnlockResponseDto("ok", "str-1", 2_000_000L, 10_000_000L, "Desbloqueado")
     val unlockAdapter = moshi.adapter(StoreUnlockResponseDto::class.java)
     assertEquals(unlock, unlockAdapter.fromJson(unlockAdapter.toJson(unlock)))
 

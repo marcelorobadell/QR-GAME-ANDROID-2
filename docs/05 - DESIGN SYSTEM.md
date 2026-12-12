@@ -29,7 +29,7 @@ Tokens exatos implementados em `QrCashExtendedColors` via `QrCashThemeTokens.col
 
 ## 4. Identidade Gráfica das Três Unidades (`CurrencyVisuals.kt`)
 - **`QrCoin3D` (QR-COIN):** Moeda circular 3D metálica dourada com aro serrilhado, brilho especular animado e matriz inspirada em QR Code ao centro.
-- **`UsdUnitEmblem` (U$-D):** Cédulas verdes de dólar sobrepostas em Canvas (verde esmeralda e detalhes metálicos turquesa/dourado), com faixa holográfica de segurança, medalhão central com emblema `$` e brilho especular suave, preservando a nomenclatura `U$-D`.
+- **`UsdUnitEmblem` (U$-D):** Cédulas estilizadas em Canvas (verde esmeralda e detalhes metálicos turquesa/dourado), com faixa holográfica de segurança e medalhão central exclusivo da moeda virtual `U$-D` (lê-se *"U cifrão D"*, sem representar dólar americano ou moeda fiduciária).
 - **`QrXpCrystal` (QR-XP):** Cristal prismático facetado em azul elétrico e roxo tecnológico com aura controlada, restaurado também na segunda tela do Tour Inicial pelo Bloco 03.
 
 ## 5. Tour Inicial (`SplashOnboardingScreens.kt` — Estado Bloco 03)

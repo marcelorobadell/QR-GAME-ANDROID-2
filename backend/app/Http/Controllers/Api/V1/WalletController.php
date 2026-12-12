@@ -26,8 +26,7 @@ final class WalletController
             ->sum('qr_coin_awarded');
 
         $usdMicros = (int) ($wallet->usd_unit_micros ?? 0);
-        $goalMicros = (int) ($activeRule->redemption_goal_micros ?? EconomyPrecisionService::REDEMPTION_GOAL_USD_MICROS);
-        $redemptionsEnabled = (bool) ($activeRule->redemptions_enabled ?? false);
+        $goalMicros = (int) ($activeRule->internal_goal_usd_micros ?? EconomyPrecisionService::INTERNAL_GOAL_USD_MICROS);
 
         return response()->json([
             'qr_coin_balance' => (int) ($wallet->qr_coin_balance ?? 0),
@@ -35,7 +34,7 @@ final class WalletController
             'qr_xp_balance' => (int) ($wallet->qr_xp_balance ?? 0),
             'pending_qr_coin' => $pendingQrCoin,
             'rule_version' => (string) ($activeRule->version_tag ?? EconomyPrecisionService::RULE_VERSION),
-            'redemption_unlocked' => $redemptionsEnabled && $usdMicros >= $goalMicros,
+            'internal_goal_reached' => $usdMicros >= $goalMicros,
         ]);
     }
 

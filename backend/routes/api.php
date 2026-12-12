@@ -50,8 +50,5 @@ Route::prefix('v1')->group(function () {
         Route::get('/ads/config', [\App\Http\Controllers\Api\V1\AdMobSsvController::class, 'config']);
         Route::post('/ads/ssv/rewarded', [\App\Http\Controllers\Api\V1\AdMobSsvController::class, 'verifyRewarded'])
             ->middleware('idempotency');
-
-        Route::post('/redemptions/request', [\App\Http\Controllers\Api\V1\RedemptionController::class, 'request'])
-            ->middleware('idempotency');
     });
 });

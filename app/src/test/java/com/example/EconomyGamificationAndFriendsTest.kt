@@ -76,7 +76,7 @@ class EconomyGamificationAndFriendsTest {
       qrXpBalance = 21_500L,
       pendingQrCoin = 1_200L,
       ruleVersion = EconomicConstants.RULE_VERSION,
-      redemptionUnlocked = true,
+      internalGoalReached = true,
     )
     val remoteLedger = listOf(
       LedgerEntryDto(
@@ -97,7 +97,7 @@ class EconomyGamificationAndFriendsTest {
     assertEquals(2_500_000L, state.wallet.qrCoinBalance)
     assertEquals(505_000_000L, state.wallet.usdUnitMicros)
     assertEquals(21_500L, state.wallet.qrXpBalance)
-    assertTrue(state.wallet.isRedemptionUnlocked)
+    assertTrue(state.wallet.hasReachedInternalGoal)
     assertEquals(7, state.profile.level) // 20,000+ QR-XP = Nível 07 Lendário
     assertEquals("Lendário", state.profile.levelName)
     assertEquals("RECEIPT CASHBACK", state.ledger.first().title)

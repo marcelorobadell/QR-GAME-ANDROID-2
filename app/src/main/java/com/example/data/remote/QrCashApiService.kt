@@ -91,10 +91,4 @@ interface QrCashApiService {
     @Header("X-Idempotency-Key") idempotencyKey: String,
     @Body body: AdSsvRewardDto,
   ): ApiStatusMessageDto
-
-  @POST("redemptions/request")
-  suspend fun requestRedemption(
-    @Header("X-Idempotency-Key") idempotencyKey: String,
-    @Body body: RedemptionRequestDto,
-  ): ApiStatusMessageDto
 }

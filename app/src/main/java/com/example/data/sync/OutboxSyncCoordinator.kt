@@ -37,7 +37,7 @@ data class RemoteWalletBundle(
 data class RemoteCatalogBundle(
   val rewards: List<RewardOfferDto>,
   val storeProducts: List<StoreProductDto>,
-  val remoteQrXpBalance: Long,
+  val remoteUsdUnitMicros: Long,
   val adConfig: AdConfigResponseDto?,
 )
 
@@ -78,7 +78,7 @@ class OutboxSyncCoordinator(
       RemoteCatalogBundle(
         rewards = rewards,
         storeProducts = store.items,
-        remoteQrXpBalance = store.qrXpBalance,
+        remoteUsdUnitMicros = store.usdUnitMicros,
         adConfig = adConfig,
       )
     }

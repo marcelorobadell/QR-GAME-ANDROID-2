@@ -23,15 +23,14 @@ CREATE TABLE IF NOT EXISTS economic_rule_versions (
   cashback_bps INT UNSIGNED NOT NULL DEFAULT 200,
   qr_coin_per_usd_unit BIGINT UNSIGNED NOT NULL DEFAULT 100000,
   referral_usd_unit_micros BIGINT UNSIGNED NOT NULL DEFAULT 5000000,
-  redemption_goal_micros BIGINT UNSIGNED NOT NULL DEFAULT 500000000,
-  redemptions_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  internal_goal_usd_micros BIGINT UNSIGNED NOT NULL DEFAULT 500000000,
   active_from TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   active_until TIMESTAMP NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO economic_rule_versions (
-  version_tag, cashback_bps, qr_coin_per_usd_unit, referral_usd_unit_micros, redemption_goal_micros, redemptions_enabled
-) VALUES ('v1.0', 200, 100000, 5000000, 500000000, 0)
+  version_tag, cashback_bps, qr_coin_per_usd_unit, referral_usd_unit_micros, internal_goal_usd_micros
+) VALUES ('v1.0', 200, 100000, 5000000, 500000000)
 ON DUPLICATE KEY UPDATE version_tag = version_tag;
 
 CREATE TABLE IF NOT EXISTS wallets (
@@ -123,17 +122,6 @@ CREATE TABLE IF NOT EXISTS ad_reward_logs (
   reward_amount BIGINT UNSIGNED NOT NULL,
   verified_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_ad_logs_user FOREIGN KEY (user_id) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS redemption_requests (
-  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  idempotency_key VARCHAR(64) NOT NULL UNIQUE,
-  user_id BIGINT UNSIGNED NOT NULL,
-  usd_unit_micros BIGINT UNSIGNED NOT NULL,
-  payout_channel VARCHAR(32) NOT NULL,
-  status ENUM('PENDING_REVIEW', 'APPROVED', 'REJECTED', 'PAID') NOT NULL DEFAULT 'PENDING_REVIEW',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_redemptions_user FOREIGN KEY (user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS audit_logs (

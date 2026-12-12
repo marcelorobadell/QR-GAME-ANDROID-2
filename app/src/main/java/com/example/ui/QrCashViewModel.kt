@@ -236,7 +236,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
         demoRepository.applyRemoteCatalogSnapshot(
           remoteRewards = bundle.rewards,
           remoteStoreProducts = bundle.storeProducts,
-          remoteQrXpBalance = bundle.remoteQrXpBalance,
+          remoteUsdUnitMicros = bundle.remoteUsdUnitMicros,
         )
         bundle.adConfig?.let { adMobCoordinator.applyRemoteConfig(it) }
         _feedbackMessage.value = "Catálogo de Recompensas e QR Store sincronizado com o servidor."
@@ -449,9 +449,9 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
           )
         }
       }
-      _feedbackMessage.value = "Item desbloqueado com QR-XP e enfileirado para sincronização!"
+      _feedbackMessage.value = "Item adquirido na QR Store com U\$-D e enfileirado para sincronização!"
     } else {
-      _feedbackMessage.value = "QR-XP insuficiente para desbloquear este item."
+      _feedbackMessage.value = "Saldo de U\$-D insuficiente ou item já desbloqueado."
     }
   }
 

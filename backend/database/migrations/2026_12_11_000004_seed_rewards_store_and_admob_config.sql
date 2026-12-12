@@ -40,16 +40,18 @@ ON DUPLICATE KEY UPDATE
   validity_label = VALUES(validity_label),
   benefit_badge = VALUES(benefit_badge);
 
+-- Valores iniciais em micros de U$-D (1 U$-D = 1.000.000 micros) meramente demonstrativos,
+-- sujeitos à aprovação oficial da gestão do produto.
 INSERT INTO store_products (
-  code, name, description, category, price_xp, accent_hex, is_active
+  code, name, description, category, price_usd_micros, accent_hex, is_active
 ) VALUES
-  ('str-1', 'Tema Obsidian Gold', 'Acentos dourados de alto contraste', 'THEME', 1200, '#FFC857', 1),
-  ('str-2', 'Moldura Prisma Ciano', 'Aura luminosa ao redor do avatar', 'FRAME', 800, '#00D9FF', 1),
-  ('str-3', 'Emblema Titã Cyber', 'Distintivo animado de perfil', 'EMBLEM', 1800, '#7938F2', 1),
-  ('str-4', 'Efeito Chuva de Moedas', 'Animação extra na recompensa', 'EFFECT', 2200, '#00E6A0', 1),
-  ('str-5', 'Analítica Avançada', 'Comparativo mensal estendido', 'FEATURE', 3000, '#4268FF', 1)
+  ('str-1', 'Tema Obsidian Gold', 'Acentos dourados de alto contraste', 'THEME', 2000000, '#FFC857', 1),
+  ('str-2', 'Moldura Prisma Ciano', 'Aura luminosa ao redor do avatar', 'FRAME', 1500000, '#00D9FF', 1),
+  ('str-3', 'Emblema Titã Cyber', 'Distintivo animado de perfil', 'EMBLEM', 3000000, '#7938F2', 1),
+  ('str-4', 'Efeito Chuva de Moedas', 'Animação extra na recompensa', 'EFFECT', 4000000, '#00E6A0', 1),
+  ('str-5', 'Analítica Avançada', 'Comparativo mensal estendido', 'FEATURE', 5000000, '#4268FF', 1)
 ON DUPLICATE KEY UPDATE
   name = VALUES(name),
   description = VALUES(description),
-  price_xp = VALUES(price_xp),
+  price_usd_micros = VALUES(price_usd_micros),
   accent_hex = VALUES(accent_hex);

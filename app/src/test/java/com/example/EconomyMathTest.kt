@@ -24,10 +24,10 @@ class EconomyMathTest {
   }
 
   @Test
-  fun `redemption progress ratio clamps cleanly between 0 and 1`() {
-    assertEquals(0f, ExactEconomyMath.redemptionProgressRatio(0L), 0.0001f)
-    assertEquals(0.5f, ExactEconomyMath.redemptionProgressRatio(250_000_000L), 0.0001f)
-    assertEquals(1f, ExactEconomyMath.redemptionProgressRatio(600_000_000L), 0.0001f)
+  fun `internal goal progress ratio clamps cleanly between 0 and 1`() {
+    assertEquals(0f, ExactEconomyMath.internalGoalProgressRatio(0L), 0.0001f)
+    assertEquals(0.5f, ExactEconomyMath.internalGoalProgressRatio(250_000_000L), 0.0001f)
+    assertEquals(1f, ExactEconomyMath.internalGoalProgressRatio(600_000_000L), 0.0001f)
   }
 
   @Test
@@ -39,5 +39,33 @@ class EconomyMathTest {
     val updated = repo.state.value.wallet
     assertEquals(initial.qrCoinBalance - 100_000L, updated.qrCoinBalance)
     assertEquals(initial.usdUnitMicros + EconomicConstants.MICROS_PER_USD_UNIT, updated.usdUnitMicros)
+  }
+
+  @Test
+  fun `full internal economy flow scans receipt converts QR-COIN to USD-D and buys in QR Store`() {
+    val repo = DemoEcosystemRepository()
+    val prefix43 = "3526121122233300018165001000007777100007777"
+    val validKey = prefix43 + com.example.domain.fiscal.NfeQrParser.computeModulo11Dv(prefix43)
+
+    val beforeScan = repo.state.value.wallet
+    val scanOutcome = repo.submitFiscalScan(rawPayloadOrKey = validKey, purchaseCentsOverride = 10_000L)
+    assertTrue(scanOutcome is com.example.data.demo.FiscalScanOutcome.Accepted)
+
+    val afterScan = repo.state.value.wallet
+    assertEquals(beforeScan.qrCoinBalance + 2_000L, afterScan.qrCoinBalance)
+
+    assertTrue(repo.simulateDemoConversion(200_000L))
+    val afterConvert = repo.state.value.wallet
+    assertEquals(afterScan.qrCoinBalance - 200_000L, afterConvert.qrCoinBalance)
+    assertEquals(afterScan.usdUnitMicros + 2_000_000L, afterConvert.usdUnitMicros)
+
+    val storeProduct = repo.state.value.storeProducts.first { !it.isUnlocked }
+    val xpBeforeStore = afterConvert.qrXpBalance
+    assertTrue(repo.unlockDemoStoreProduct(storeProduct.id))
+
+    val afterStore = repo.state.value.wallet
+    assertEquals(afterConvert.usdUnitMicros - storeProduct.priceUsdMicros, afterStore.usdUnitMicros)
+    assertEquals(xpBeforeStore, afterStore.qrXpBalance)
+    assertTrue(repo.state.value.storeProducts.first { it.id == storeProduct.id }.isUnlocked)
   }
 }

@@ -83,7 +83,7 @@ fun HomeScreen(
   val haptics = LocalHapticFeedback.current
   val currentTier = ecosystem.levels.firstOrNull { it.level == ecosystem.profile.level } ?: ecosystem.levels.first()
   val unreadCount = ecosystem.notifications.count { it.isUnread }
-  val redemptionRatio = ExactEconomyMath.redemptionProgressRatio(ecosystem.wallet.usdUnitMicros)
+  val internalGoalRatio = ExactEconomyMath.internalGoalProgressRatio(ecosystem.wallet.usdUnitMicros)
 
   Box(
     modifier = Modifier
@@ -257,7 +257,7 @@ fun HomeScreen(
                     listOf(colors.cyanNeon, colors.emeraldCredit, colors.goldPrimary, colors.cyanNeon),
                   ),
                   startAngle = -90f,
-                  sweepAngle = (360f * redemptionRatio).coerceAtLeast(18f),
+                  sweepAngle = (360f * internalGoalRatio).coerceAtLeast(18f),
                   useCenter = false,
                   topLeft = Offset(pad, pad),
                   size = arcSize,
@@ -317,7 +317,7 @@ fun HomeScreen(
                     maxLines = 1,
                   )
                   Text(
-                    text = "Meta 500 (${(redemptionRatio * 100).toInt()}%)",
+                    text = "Meta 500 (${(internalGoalRatio * 100).toInt()}%)",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textSecondary,
                   )

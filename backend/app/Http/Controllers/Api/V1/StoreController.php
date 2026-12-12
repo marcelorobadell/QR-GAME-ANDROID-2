@@ -9,14 +9,15 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Fase 11: QR Store expansível via API com desbloqueio atômico e idempotente em QR-XP.
+ * Fase 11 (Alinhada): QR Store expansível via API com desbloqueio atômico e idempotente
+ * exclusivamente em U$-D (moeda própria interna do jogo). QR-XP não é utilizado como pagamento na loja.
  */
 final class StoreController
 {
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $walletXp = (int) (DB::table('wallets')->where('user_id', $user->id)->value('qr_xp_balance') ?? 0);
+        $walletUsdMicros = (int) (DB::table('wallets')->where('user_id', $user->id)->value('usd_unit_micros') ?? 0);
 
         $products = DB::table('store_products as sp')
             ->leftJoin('user_store_unlocks as usu', function ($join) use ($user) {
@@ -30,19 +31,20 @@ final class StoreController
                 'sp.name',
                 'sp.description',
                 'sp.category',
-                'sp.price_xp',
+                'sp.price_usd_micros',
                 'sp.accent_hex',
                 DB::raw('CASE WHEN usu.id IS NOT NULL THEN 1 ELSE 0 END as is_unlocked'),
             ]);
 
         return response()->json([
-            'qr_xp_balance' => $walletXp,
+            'usd_unit_micros' => $walletUsdMicros,
+            'is_demo_pricing' => true,
             'items' => $products->map(static fn (object $row): array => [
                 'id' => (string) $row->id,
                 'name' => (string) $row->name,
                 'description' => (string) $row->description,
                 'category' => (string) $row->category,
-                'price_xp' => (int) $row->price_xp,
+                'price_usd_micros' => (int) $row->price_usd_micros,
                 'accent_hex' => (string) $row->accent_hex,
                 'is_unlocked' => (bool) $row->is_unlocked,
             ])->all(),
@@ -98,6 +100,8 @@ final class StoreController
                 ];
             }
 
+            $priceUsdMicros = (int) $product->price_usd_micros;
+
             if ($existingUnlock !== null) {
                 if ($existingUnlock->idempotency_key === $idempotencyKey) {
                     return [
@@ -105,9 +109,9 @@ final class StoreController
                         'body' => [
                             'status' => 'ok',
                             'product_id' => (string) $product->code,
-                            'qr_xp_spent' => (int) $product->price_xp,
-                            'qr_xp_balance' => (int) $wallet->qr_xp_balance,
-                            'message' => "Item {$product->name} já desbloqueado para esta chave.",
+                            'usd_micros_spent' => $priceUsdMicros,
+                            'usd_unit_micros' => (int) $wallet->usd_unit_micros,
+                            'message' => "Item {$product->name} já adquirido para esta chave.",
                         ],
                     ];
                 }
@@ -117,16 +121,15 @@ final class StoreController
                 ];
             }
 
-            $priceXp = (int) $product->price_xp;
-            $currentXp = (int) $wallet->qr_xp_balance;
-            if ($currentXp < $priceXp) {
+            $currentUsdMicros = (int) $wallet->usd_unit_micros;
+            if ($priceUsdMicros <= 0 || $currentUsdMicros < $priceUsdMicros) {
                 return [
                     'code' => 422,
-                    'body' => ['status' => 'INSUFFICIENT_QR_XP', 'message' => 'Saldo de QR-XP insuficiente para este desbloqueio.'],
+                    'body' => ['status' => 'INSUFFICIENT_USD_UNIT', 'message' => 'Saldo de U$-D insuficiente para adquirir este item na QR Store.'],
                 ];
             }
 
-            $newXpBalance = $currentXp - $priceXp;
+            $newUsdMicros = $currentUsdMicros - $priceUsdMicros;
             $activeRuleId = (int) (DB::table('economic_rule_versions')
                 ->whereNull('active_until')
                 ->orderByDesc('id')
@@ -135,7 +138,7 @@ final class StoreController
             DB::table('wallets')
                 ->where('user_id', $user->id)
                 ->update([
-                    'qr_xp_balance' => $newXpBalance,
+                    'usd_unit_micros' => $newUsdMicros,
                     'updated_at' => now(),
                 ]);
 
@@ -149,10 +152,10 @@ final class StoreController
             DB::table('ledger_transactions')->insert([
                 'idempotency_key' => $idempotencyKey,
                 'user_id' => $user->id,
-                'unit_type' => 'QR_XP',
+                'unit_type' => 'USD_UNIT',
                 'direction' => 'DEBIT',
-                'amount' => $priceXp,
-                'balance_after' => $newXpBalance,
+                'amount' => $priceUsdMicros,
+                'balance_after' => $newUsdMicros,
                 'reference_type' => 'STORE_UNLOCK',
                 'reference_id' => (string) $product->code,
                 'rule_version_id' => $activeRuleId,
@@ -165,8 +168,9 @@ final class StoreController
                 'action' => 'STORE_PRODUCT_UNLOCKED',
                 'metadata_json' => json_encode([
                     'product_code' => $product->code,
-                    'price_xp' => $priceXp,
-                    'balance_after' => $newXpBalance,
+                    'unit_type' => 'USD_UNIT',
+                    'price_usd_micros' => $priceUsdMicros,
+                    'usd_unit_micros_after' => $newUsdMicros,
                 ], JSON_THROW_ON_ERROR),
                 'ip_address' => $request->ip(),
                 'created_at' => now(),
@@ -177,9 +181,9 @@ final class StoreController
                 'body' => [
                     'status' => 'ok',
                     'product_id' => (string) $product->code,
-                    'qr_xp_spent' => $priceXp,
-                    'qr_xp_balance' => $newXpBalance,
-                    'message' => "{$product->name} desbloqueado com {$priceXp} QR-XP.",
+                    'usd_micros_spent' => $priceUsdMicros,
+                    'usd_unit_micros' => $newUsdMicros,
+                    'message' => "{$product->name} adquirido na QR Store com U\$-D.",
                 ],
             ];
         });

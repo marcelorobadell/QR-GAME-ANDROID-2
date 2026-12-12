@@ -36,32 +36,42 @@ class QrXpAndTechFoundationTest {
   }
 
   @Test
-  fun `store unlock debits QR-XP with consistent ledger debit entry`() {
+  fun `store unlock debits USD-D without touching QR-XP and records USD-D ledger debit`() {
     val repo = DemoEcosystemRepository()
-    val product = repo.state.value.storeProducts.first { !it.isUnlocked && it.priceXp <= repo.state.value.wallet.qrXpBalance }
-    val beforeXp = repo.state.value.wallet.qrXpBalance
+    val product = repo.state.value.storeProducts.first {
+      !it.isUnlocked && it.priceUsdMicros <= repo.state.value.wallet.usdUnitMicros
+    }
+    val beforeWallet = repo.state.value.wallet
+    val beforeLevel = repo.state.value.profile.level
 
     val unlocked = repo.unlockDemoStoreProduct(product.id)
 
     assertTrue(unlocked)
-    assertEquals(beforeXp - product.priceXp, repo.state.value.wallet.qrXpBalance)
+    val afterWallet = repo.state.value.wallet
+    assertEquals(beforeWallet.usdUnitMicros - product.priceUsdMicros, afterWallet.usdUnitMicros)
+    assertEquals(beforeWallet.qrXpBalance, afterWallet.qrXpBalance)
+    assertEquals(beforeLevel, repo.state.value.profile.level)
+    assertEquals(null, repo.lastXpEvent.value)
+
     val latestLedger = repo.state.value.ledger.first()
-    assertEquals(CurrencyUnit.QR_XP, latestLedger.unit)
+    assertEquals(CurrencyUnit.USD_UNIT, latestLedger.unit)
     assertEquals(LedgerDirection.DEBIT, latestLedger.direction)
-    assertEquals(product.priceXp, latestLedger.amountRaw)
-    val xpEvent = repo.lastXpEvent.value
-    assertNotNull(xpEvent)
-    assertTrue(xpEvent?.isDebit ?: false)
-    assertEquals(product.priceXp, xpEvent?.deltaXp)
+    assertEquals(product.priceUsdMicros, latestLedger.amountRaw)
   }
 
   @Test
-  fun `economic rule v1_0 constants remain unaltered`() {
+  fun `economic rule v1_0 constants and removal of redemption endpoints remain compliant`() {
     assertEquals("v1.0", EconomicConstants.RULE_VERSION)
     assertEquals(200L, EconomicConstants.DEMO_CASHBACK_BPS)
     assertEquals(100_000L, EconomicConstants.QR_COIN_PER_USD_UNIT)
     assertEquals(5_000_000L, EconomicConstants.REFERRAL_REWARD_USD_MICROS)
-    assertEquals(500_000_000L, EconomicConstants.REDEMPTION_GOAL_USD_MICROS)
+    assertEquals(500_000_000L, EconomicConstants.INTERNAL_GOAL_USD_MICROS)
+
+    val apiMethods = com.example.data.remote.QrCashApiService::class.java.declaredMethods
+    assertTrue(apiMethods.none {
+      it.name.contains("redemption", ignoreCase = true) || it.name.contains("pix", ignoreCase = true)
+    })
+    assertTrue(runCatching { Class.forName("com.example.data.remote.RedemptionRequestDto") }.isFailure)
   }
 
   @Test
@@ -73,8 +83,7 @@ class QrXpAndTechFoundationTest {
       cashbackBps = EconomicConstants.DEMO_CASHBACK_BPS,
       qrCoinPerUsdUnit = EconomicConstants.QR_COIN_PER_USD_UNIT,
       referralRewardUsdMicros = EconomicConstants.REFERRAL_REWARD_USD_MICROS,
-      redemptionGoalUsdMicros = EconomicConstants.REDEMPTION_GOAL_USD_MICROS,
-      redemptionsEnabled = false,
+      internalGoalUsdMicros = EconomicConstants.INTERNAL_GOAL_USD_MICROS,
     )
     val json = bootstrapAdapter.toJson(dto)
     val decoded = bootstrapAdapter.fromJson(json)

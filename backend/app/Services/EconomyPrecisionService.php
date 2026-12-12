@@ -17,7 +17,7 @@ final class EconomyPrecisionService
     public const QR_COIN_PER_USD_UNIT = 100_000;
     public const MICROS_PER_USD_UNIT = 1_000_000;
     public const REFERRAL_REWARD_USD_MICROS = 5_000_000;
-    public const REDEMPTION_GOAL_USD_MICROS = 500_000_000;
+    public const INTERNAL_GOAL_USD_MICROS = 500_000_000;
 
     public function calculateCashbackQrCoins(int $purchaseAmountCents, int $cashbackBps = self::DEFAULT_CASHBACK_BPS): int
     {

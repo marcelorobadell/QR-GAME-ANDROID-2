@@ -180,8 +180,7 @@ final class ExchangeController
                     $conversionRecord,
                     $updatedWallet,
                     (string) $activeRule->version_tag,
-                    (int) $activeRule->redemption_goal_micros,
-                    (bool) $activeRule->redemptions_enabled,
+                    (int) ($activeRule->internal_goal_usd_micros ?? EconomyPrecisionService::INTERNAL_GOAL_USD_MICROS),
                 ),
             ];
         });
@@ -193,8 +192,7 @@ final class ExchangeController
         object $conversion,
         ?object $wallet,
         string $ruleTag,
-        int $goalMicros = EconomyPrecisionService::REDEMPTION_GOAL_USD_MICROS,
-        bool $redemptionsEnabled = false,
+        int $goalMicros = EconomyPrecisionService::INTERNAL_GOAL_USD_MICROS,
     ): array {
         $usdMicros = (int) ($wallet->usd_unit_micros ?? 0);
 
@@ -208,7 +206,7 @@ final class ExchangeController
                 'qr_xp_balance' => (int) ($wallet->qr_xp_balance ?? 0),
                 'pending_qr_coin' => 0,
                 'rule_version' => $ruleTag,
-                'redemption_unlocked' => $redemptionsEnabled && $usdMicros >= $goalMicros,
+                'internal_goal_reached' => $usdMicros >= $goalMicros,
             ],
         ];
     }
