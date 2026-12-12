@@ -37,10 +37,7 @@ jobs:
       - name: Grant Gradle Wrapper Execute Permission
         run: chmod +x gradlew
 
-      - name: Run Full Unit & Robolectric Test Suite
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
-
-      - name: Restore persistent Debug signing key
+      - name: Prepare Debug signing key
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -48,11 +45,12 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ -z "$DEBUG_KEYSTORE_BASE64" ]]; then
-            echo "::error::Configure the repository secret DEBUG_KEYSTORE_BASE64 with the original AI Studio debug.keystore (see docs/17 - BUILD DEBUG CI.md)."
-            exit 1
+          if [[ -n "$DEBUG_KEYSTORE_BASE64" ]]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          else
+            echo "::warning::Using a disposable CI-only debug key. This APK requires a clean installation if the installed app has a different certificate."
+            keytool -genkeypair -noprompt -storetype JKS -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=QR Game CI Debug,O=Test Only,C=BR"
           fi
-          printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
 
       - name: Assemble Debug APK
@@ -66,13 +64,6 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload Test Report on Failure or Completion
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: ignore
       - name: Upload Debug APK
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@v4
@@ -80,6 +71,18 @@ jobs:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Run Full Unit & Robolectric Test Suite
+        if: always()
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Upload Test Report on Failure or Completion
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Remove restored signing key
         if: always()
