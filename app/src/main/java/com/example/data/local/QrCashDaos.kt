@@ -228,11 +228,17 @@ interface LocalReferralEventDao {
   @Query("SELECT * FROM local_referral_events WHERE accountId = :accountId ORDER BY processedAtEpochMs DESC")
   suspend fun listByAccount(accountId: String): List<LocalReferralEventEntity>
 
+  @Query("SELECT * FROM local_referral_events WHERE accountId = :accountId AND eventId = :eventId LIMIT 1")
+  suspend fun getByAccountAndEvent(accountId: String, eventId: String): LocalReferralEventEntity?
+
   @Query("SELECT COUNT(*) FROM local_referral_events WHERE accountId = :accountId AND eventId = :eventId")
   suspend fun countByAccountAndEvent(accountId: String, eventId: String): Int
 
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIgnore(event: LocalReferralEventEntity): Long
+
+  @Update
+  suspend fun update(event: LocalReferralEventEntity)
 
   @Query("DELETE FROM local_referral_events WHERE accountId = :accountId")
   suspend fun deleteByAccount(accountId: String)

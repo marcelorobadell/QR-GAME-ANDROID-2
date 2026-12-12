@@ -85,10 +85,13 @@ data class PublicReferralRegistryDocument(
 )
 
 data class RemoteHealthInfo(
+  val status: String,
   val apiVersion: String,
   val schemaVersion: Int,
   val serverTimeSeconds: Long,
   val githubReachable: Boolean,
+  val storageDurableObject: String,
+  val registryPath: String,
 )
 
 sealed class ReferralIdAvailability {

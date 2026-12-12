@@ -1,6 +1,6 @@
 # 04 — Mapeamento Funcional Completo (Local-First)
 
-> **Transparência de Estado (`0.9.2-qr-friends`):** Todas as funcionalidades principais operam localmente no dispositivo por meio do `LocalEcosystemRepository`, `QrCashDatabase` (Room **v3**), `LocalAuthStore` e `LocalCryptoVault`, protegidas por autenticação local obrigatória (`AuthGateScreen`), enquanto o sistema **QR Friends** comunica-se exclusivamente com `qr-game-api` v1.2.0 via `QrFriendsApiGateway` + ECDSA P-256. Não há simulação falsa de SEFAZ: recursos que dependem de serviços externos sem SDK Maven exibem seu estado local de forma explícita.
+> **Transparência de Estado (`0.9.3-qr-friends`):** Todas as funcionalidades principais operam localmente no dispositivo por meio do `LocalEcosystemRepository`, `QrCashDatabase` (Room **v4**), `LocalAuthStore` e `LocalCryptoVault`, protegidas por autenticação local obrigatória (`AuthGateScreen`), enquanto o sistema **QR Friends** comunica-se exclusivamente com `qr-game-api` v1.2.0 via `QrFriendsApiGateway` + ECDSA P-256. Não há simulação falsa de SEFAZ: recursos que dependem de serviços externos sem SDK Maven exibem seu estado local de forma explícita.
 
 ## Fluxo Inicial e Portão de Autenticação (3 Destinos)
 - **Splash (`splash`):** Animação de entrada com `QrCoin3D`, redirecionando para `onboarding`, `auth` ou `home` conforme `onboardingCompleted` e `authSession.isReadyAndUnlocked`.
@@ -13,7 +13,7 @@
 
 ## Navegação Principal (5 Destinos — Protegidos por `AppRouteGatePolicy`)
 1. **Início (`home`):** Destaque da moeda `QR-COIN`, saldo animado, check-in diário (`+120 QR-XP` com unicidade por dia no Room), progresso para `500 U$-D`, campanhas locais, atividades recentes e atalhos inteligentes.
-2. **Atividades (`activities`):** Hub para Missões, Níveis, Conquistas, Indicações e Estatísticas.
+2. **Atividades (`activities`):** Hub para Missões, Níveis, Conquistas, Indicações (`5 U$-D` para indicador e indicado) e Estatísticas.
 3. **Escanear (`scan`):** Preview ao vivo via `Camera2` (`CAMERA` runtime, lanterna e foco contínuo), entrada manual da chave ou URL NFC-e/CF-e, parser `NfeQrParser` (UF IBGE, CNPJ, modelo `65`/`59`, Módulo-11), bloqueio local anti-duplicidade via hash SHA-256 no Room e aviso claro de que a verificação atual é estrutural local (não consulta a SEFAZ ao vivo). Seleção de imagem via Photo Picker zero-permission (`PickVisualMedia`).
 4. **Recompensas (`rewards`):** Campanhas locais, consentimento UMP persistido, vídeo recompensado via `AdMobCoordinator` (`+80 QR-XP` com cooldown e teto diário persistidos no Room + deduplicação de `ad_network_tx_id`), slot nativo rotulado `Publicidade` e acesso à `QR Store`.
 5. **Carteira (`wallet`):** Saldos locais (`U$-D`, `QR-COIN`, `QR-XP`), selo `wallet_integrity_badge` refletindo a assinatura **HMAC-SHA256**, botão `Regra v1.0`, card `Marco Interno da Carteira` (`500 U$-D` neutro), atalho para `QR Store` e extrato auditável filtrado por unidade. Sem PIX ou saques.
@@ -24,7 +24,7 @@
 - **Notificações (`notifications`):** Alertas locais gerados por compras, conversões, indicações QR Friends, loja e conta, com marcação de leitura no Room.
 - **Histórico Fiscal (`history`):** Linha do tempo das notas registradas no Room com pesquisa e filtros por status.
 - **Conversão (`exchange`):** Simulador e conversor atômico `QR-COIN -> U$-D` (`100.000 : 1`, `RoundingMode.DOWN`) com animação progressiva.
-- **Indicações (`friends`):** Exibição da ID numérica (preservando zeros à esquerda), QR Code em Canvas, cópia de link, card de status remoto QR Friends (`NOT_REGISTERED`, `PENDING`, `REGISTERED`, `CONFLICT_LEGACY`, `KEY_LOST`), ações **Registrar no QR Friends**, **Sincronizar Agora** (`/v1/referrals/sync`), **Rotacionar Chave** (`/v1/auth/rotate-key`) e vínculo pré-registro.
+- **Indicações (`friends`):** Exibição da ID numérica (preservando zeros à esquerda), QR Code em Canvas, cópia de link, regra clara (`5 U$-D` para indicador e indicado mediante evento confirmado), banner de rotação de chave pendente quando aplicável, card de status remoto QR Friends (`NOT_REGISTERED`, `PENDING`, `REGISTERED`, `CONFLICT_LEGACY`, `KEY_LOST`), ações **Registrar no QR Friends**, **Sincronizar Agora** (`/v1/referrals/sync`), **Rotacionar Chave** (`/v1/auth/rotate-key`) e vínculo pré-registro.
 - **Missões (`missions`):** Progresso reativo persistido no Room e resgate idempotente de `QR-XP`.
 - **Níveis (`levels`):** Trilha `01 Bronze` a `10 Supreme` com cálculo em `EconomyRulesConfig`.
 - **Conquistas (`achievements`):** Galeria em 9 categorias atualizada reativamente a cada operação no Room.

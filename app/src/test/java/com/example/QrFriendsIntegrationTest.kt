@@ -37,6 +37,7 @@ import com.example.domain.referrals.ReferralIdAvailability
 import com.example.domain.referrals.ReferralValidationOutcome
 import com.example.domain.referrals.RemoteAuthVerifyOutcome
 import com.example.domain.referrals.RemoteRegistrationStatus
+import com.example.domain.referrals.RemoteSyncPhase
 import com.example.ui.IdCheckUiState
 import com.example.ui.ReferrerCheckUiState
 import com.example.ui.screens.AuthGateScreen
@@ -330,7 +331,7 @@ class QrFriendsIntegrationTest {
         val aliceAcct = db.accountDao().getById(aliceId)!!
         assertEquals(RemoteRegistrationStatus.REGISTERED.name, aliceAcct.remoteRegistrationStatus)
         assertTrue(aliceAcct.referralQualified)
-        assertEquals(0L, db.walletDao().getWallet(aliceId)!!.usdUnitMicros) // Indicado não recebe bônus indevido
+        assertEquals(EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS, db.walletDao().getWallet(aliceId)!!.usdUnitMicros) // Indicado recebe +5 U$-D após confirmação remota
         assertEquals(1, db.referralEventDao().listByAccount(aliceId).size)
 
         // 12. Conflito 409 ID_ALREADY_REGISTERED ao registrar conta legada preserva conta e saldo locais
@@ -411,11 +412,13 @@ class QrFriendsIntegrationTest {
 
         val syncRes1 = repo.syncReferrals(force = true)
         assertTrue(syncRes1 is RemoteSyncTriggerOutcome.Synced)
-        assertEquals(3, (syncRes1 as RemoteSyncTriggerOutcome.Synced).newReferralsRewarded)
+        assertEquals(4, (syncRes1 as RemoteSyncTriggerOutcome.Synced).newReferralsRewarded)
 
-        // Exatamente 3 x 5 U$-D = 15 U$-D (15_000_000 micros), integridade HMAC íntegra e conquista ach-7 completada
+        // Exatamente 3 x 5 U$-D (indicador) + 1 x 5 U$-D (indicado) = 20 U$-D, integridade HMAC íntegra e conquista ach-7 completada
+        val expectedTotal = (3L * EconomyRulesConfig.REFERRAL_REFERRER_REWARD_USD_MICROS) +
+          EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS
         val wal1 = db.walletDao().getWallet(acctId)!!
-        assertEquals(3L * EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS, wal1.usdUnitMicros)
+        assertEquals(expectedTotal, wal1.usdUnitMicros)
         assertTrue(vault.verifyWalletIntegrityDigest(wal1.integrityDigest, acctId, wal1.qrCoinBalance, wal1.usdUnitMicros, wal1.qrXpBalance, wal1.pendingQrCoin, wal1.ruleVersion))
         val ach7 = db.achievementDao().listByAccount(acctId).first { it.achievementId == "ach-7" }
         assertEquals("COMPLETED", ach7.stateName)
@@ -423,12 +426,12 @@ class QrFriendsIntegrationTest {
         // Resync repetido não pode creditar novamente
         val syncRes2 = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
         assertEquals(0, syncRes2.newReferralsRewarded)
-        assertEquals(3L * EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
+        assertEquals(expectedTotal, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
 
         // Escanear NFC-e não dispara bônus de indicação local duplicado
         val scanRes = repo.submitFiscalScan(validNfceKey("7272"), purchaseCentsOverride = 10_000L)
         assertTrue(scanRes is FiscalScanOutcome.Accepted)
-        assertEquals(3L * EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
+        assertEquals(expectedTotal, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
       }
     } finally {
       db.close()
@@ -602,18 +605,22 @@ class QrFriendsIntegrationTest {
     }
 
     val migrated = Room.databaseBuilder(context, QrCashDatabase::class.java, dbName)
-      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3)
+      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3, QrCashDatabase.MIGRATION_3_4)
       .allowMainThreadQueries()
       .build()
 
     try {
       runBlocking {
+        assertEquals(4, migrated.openHelper.writableDatabase.version)
         val acct = migrated.accountDao().getById("acct-v2")
         val wal = migrated.walletDao().getWallet("acct-v2")
         assertNotNull(acct)
         assertNotNull(wal)
         assertEquals("00055", acct!!.referralId)
         assertEquals(RemoteRegistrationStatus.NOT_REGISTERED.name, acct.remoteRegistrationStatus)
+        assertNull(acct.pendingRotationKeyAlias)
+        assertNull(acct.pendingRotationPublicKeyBase64)
+        assertNull(acct.pendingRotationIdempotencyKey)
         assertEquals(250_000L, wal!!.qrCoinBalance)
         assertEquals(7_000_000L, wal.usdUnitMicros)
         assertEquals(1_200L, wal.qrXpBalance)
@@ -788,5 +795,744 @@ class QrFriendsIntegrationTest {
     assertEquals(87, pub.length)
     val signed = crypto.signRequest(alias, "POST", "/v1/auth/verify", "{}".toByteArray(StandardCharsets.UTF_8), 1760000000L)
     assertTrue(crypto.verifyCanonicalWithP1363(pub, signed.canonicalString, signed.signatureBase64Url))
+  }
+
+  // =========================================================================
+  // BLOCO DE CORREÇÕES FINAIS — 11 TESTES DE REGRESSÃO OBRIGATÓRIOS (ANOTAÇÃO 007)
+  // =========================================================================
+
+  @Test
+  fun `23_referrer_reward_credits_5_usd_without_requiring_first_nfce`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var firstSyncDone = false
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"1001","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"1001","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> {
+          if (!firstSyncDone) {
+            firstSyncDone = true
+            HttpResponseData(200, """{"ok":true,"data":{"id":"1001","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000000}}""")
+          } else {
+            HttpResponseData(
+              200,
+              """{"ok":true,"data":{"id":"1001","events":[{"event_id":"evt-ref-only-1","type":"referral.created","role":"referrer","referrer_id":"1001","referee_id":"2002","created_at":"2026-12-12T01:00:00Z"}],"count":1,"total_matching":1,"cursor":"2026-12-12T01:00:00Z","has_more":false,"server_time":1760000010}}""",
+            )
+          }
+        }
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("referrer.one", "Indicador Um", "SenhaForte#123", "1001", null) as AuthActionOutcome.Success
+        assertEquals(0, db.receiptDao().listByAccount(reg.accountId).size) // Zero NFC-e
+
+        val syncRes = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
+        assertEquals(1, syncRes.newReferralsRewarded)
+        assertEquals(EconomyRulesConfig.REFERRAL_REFERRER_REWARD_USD_MICROS, db.walletDao().getWallet(reg.accountId)!!.usdUnitMicros)
+        assertEquals(5_000_000L, db.walletDao().getWallet(reg.accountId)!!.usdUnitMicros)
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `24_referee_reward_credits_5_usd_without_requiring_first_nfce`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"2002","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/validate") -> HttpResponseData(200, """{"ok":true,"data":{"valid":true,"reason":"VALID","referrer_exists":true,"referrer":{"id":"1001"}}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(
+          201,
+          """{"ok":true,"data":{"user":{"id":"2002","created_at":"2026-12-12T00:00:00Z","referred_by":"1001"},"referral":{"event_id":"evt-referee-reg-1","referrer_id":"1001","referee_id":"2002","created_at":"2026-12-12T00:00:00Z"},"server_time":1760000000}}""",
+        )
+        req.url.endsWith("/v1/referrals/sync") -> HttpResponseData(
+          200,
+          """{"ok":true,"data":{"id":"2002","events":[{"event_id":"evt-referee-reg-1","type":"referral.created","role":"referee","referrer_id":"1001","referee_id":"2002","created_at":"2026-12-12T00:00:00Z"}],"count":1,"total_matching":1,"cursor":"2026-12-12T00:00:00Z","has_more":false,"server_time":1760000001}}""",
+        )
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("referee.two", "Indicado Dois", "SenhaForte#123", "2002", "1001") as AuthActionOutcome.Success
+        assertEquals(0, db.receiptDao().listByAccount(reg.accountId).size) // Zero NFC-e exigida
+        val wal = db.walletDao().getWallet(reg.accountId)!!
+        assertEquals(EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS, wal.usdUnitMicros)
+        assertEquals(5_000_000L, wal.usdUnitMicros)
+        assertTrue(db.accountDao().getById(reg.accountId)!!.referralQualified)
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `25_duplicate_event_replay_never_credits_twice_for_referrer_or_referee`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var syncPhase = 0
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"3003","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"3003","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> {
+          syncPhase++
+          if (syncPhase == 1) {
+            HttpResponseData(200, """{"ok":true,"data":{"id":"3003","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000000}}""")
+          } else {
+            HttpResponseData(
+              200,
+              """{"ok":true,"data":{"id":"3003","events":[
+                {"event_id":"evt-dup-1","type":"referral.created","role":"referrer","referrer_id":"3003","referee_id":"3004","created_at":"2026-12-12T01:00:00Z"},
+                {"event_id":"evt-dup-2","type":"referral.created","role":"referee","referrer_id":"3001","referee_id":"3003","created_at":"2026-12-12T01:05:00Z"}
+              ],"count":2,"total_matching":2,"cursor":"2026-12-12T01:05:00Z","has_more":false,"server_time":1760000005}}""",
+            )
+          }
+        }
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("replay.user", "Replay", "SenhaForte#123", "3003", null) as AuthActionOutcome.Success
+        val first = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
+        assertEquals(2, first.newReferralsRewarded)
+        assertEquals(10_000_000L, db.walletDao().getWallet(reg.accountId)!!.usdUnitMicros)
+
+        val second = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
+        val third = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
+        assertEquals(0, second.newReferralsRewarded)
+        assertEquals(0, third.newReferralsRewarded)
+        assertEquals(10_000_000L, db.walletDao().getWallet(reg.accountId)!!.usdUnitMicros)
+        assertEquals(2, db.ledgerDao().listByAccount(reg.accountId).size)
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `26_legacy_already_paid_referral_blocks_remote_double_credit_and_backfills_zero_referee_without_reversals`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var syncCount = 0
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"4004","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"4004","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> {
+          syncCount++
+          if (syncCount == 1) {
+            HttpResponseData(200, """{"ok":true,"data":{"id":"4004","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000000}}""")
+          } else {
+            HttpResponseData(
+              200,
+              """{"ok":true,"data":{"id":"4004","events":[
+                {"event_id":"evt-legacy-match-1","type":"referral.created","role":"referrer","referrer_id":"4004","referee_id":"4099","created_at":"2026-12-12T02:00:00Z"}
+              ],"count":1,"total_matching":1,"cursor":"2026-12-12T02:00:00Z","has_more":false,"server_time":1760000010}}""",
+            )
+          }
+        }
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        // Parte A: Indicação legada já paga (e inclusive saldo extra legado sem estorno automático)
+        val regA = repo.registerAccount("legacy.referrer", "Legacy", "SenhaForte#123", "4004", null) as AuthActionOutcome.Success
+        val acctA = regA.accountId
+        val walletA = db.walletDao().getWallet(acctA)!!
+        val legacyBalance = 8_000_000L // 5 U$-D da indicação + 3 U$-D pré-existentes: nenhum estorno permitido
+        db.walletDao().upsert(
+          walletA.copy(
+            usdUnitMicros = legacyBalance,
+            integrityDigest = vault.computeWalletIntegrityDigest(acctA, walletA.qrCoinBalance, legacyBalance, walletA.qrXpBalance, walletA.pendingQrCoin, walletA.ruleVersion),
+          ),
+        )
+        db.referralDao().insertIgnore(
+          com.example.data.local.LocalReferralEntity(
+            id = "ref-legacy-1",
+            ownerAccountId = acctA,
+            guestAccountId = "guest-old-4099",
+            guestReferralId = "4099",
+            guestDisplayName = "Amigo Legado",
+            statusName = "QUALIFIED",
+            syncStatusName = "LOCAL_ONLY",
+            rewardMicros = 5_000_000L,
+            joinedLabel = "Qualificada em 01 dez",
+            eventIdempotencyKey = "ref-qual-$acctA-guest-old-4099",
+          ),
+        )
+        db.ledgerDao().insertIgnore(
+          com.example.data.local.LocalLedgerEntity(
+            id = "ldg-legacy-1",
+            accountId = acctA,
+            idempotencyKey = "ref-qual-$acctA-guest-old-4099",
+            title = "Bônus de Indicação (#4099)",
+            subtitle = "Primeira NFC-e validada",
+            unitName = "USD_UNIT",
+            directionName = "CREDIT",
+            amountRaw = 5_000_000L,
+            balanceAfterRaw = legacyBalance,
+            timestampLabel = "01 dez",
+            ruleVersion = "v1.0",
+          ),
+        )
+
+        val syncRes = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
+        assertEquals(0, syncRes.newReferralsRewarded)
+        assertEquals(legacyBalance, db.walletDao().getWallet(acctA)!!.usdUnitMicros)
+        assertEquals("SYNCED_REMOTE", db.referralDao().findByOwnerAndGuestReferralId(acctA, "4099")!!.syncStatusName)
+
+        // Parte B: Indicado previamente sincronizado na v0.9.2 com rewardMicros = 0 recebe complemento único de +5 U$-D
+        db.referralEventDao().insertIgnore(
+          com.example.data.local.LocalReferralEventEntity(
+            rowId = "$acctA:evt-old-zero-referee",
+            accountId = acctA,
+            eventId = "evt-old-zero-referee",
+            eventType = "referral.created",
+            role = "referee",
+            referrerId = "4001",
+            refereeId = "4004",
+            remoteCreatedAt = "2026-12-11T00:00:00Z",
+            rewardMicros = 0L,
+          ),
+        )
+        val reconciledCount = repo.reconcileApprovedReferralRewards()
+        assertEquals(1, reconciledCount)
+        assertEquals(legacyBalance + 5_000_000L, db.walletDao().getWallet(acctA)!!.usdUnitMicros)
+        assertEquals(5_000_000L, db.referralEventDao().getByAccountAndEvent(acctA, "evt-old-zero-referee")!!.rewardMicros)
+        // Segunda execução não duplica complemento
+        assertEquals(0, repo.reconcileApprovedReferralRewards())
+        assertEquals(legacyBalance + 5_000_000L, db.walletDao().getWallet(acctA)!!.usdUnitMicros)
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `27_key_rotation_timeout_after_server_commit_preserves_both_keys_and_recovers_via_verify`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var activePubKeyOnServer: String? = null
+    var simulatePostCommitTimeout = true
+    var blockPreVerifyTemporarily = false
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"5005","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> {
+          activePubKeyOnServer = JSONObject(String(req.bodyBytes!!, StandardCharsets.UTF_8)).getString("public_key")
+          HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"5005","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        }
+        req.url.endsWith("/v1/auth/rotate-key") -> {
+          val okOld = crypto.verifyCanonicalWithP1363(
+            activePubKeyOnServer!!,
+            QrFriendsCrypto.buildCanonicalString("POST", "/v1/auth/rotate-key", req.headers["X-QR-Timestamp"]!!.toLong(), req.headers["X-QR-Nonce"]!!, req.bodyBytes!!),
+            req.headers["X-QR-Signature"]!!,
+          )
+          if (!okOld) {
+            HttpResponseData(401, """{"ok":false,"error":{"code":"INVALID_SIGNATURE"}}""")
+          } else {
+            // Servidor concluiu a rotação atomicamente!
+            activePubKeyOnServer = JSONObject(String(req.bodyBytes!!, StandardCharsets.UTF_8)).getString("new_public_key")
+            if (simulatePostCommitTimeout) {
+              simulatePostCommitTimeout = false
+              throw IOException("HTTP response lost after server commit")
+            }
+            HttpResponseData(200, """{"ok":true,"data":{"id":"5005","rotated":true,"commit":"rot-ok","server_time":1760000010}}""")
+          }
+        }
+        req.url.endsWith("/v1/auth/verify") -> {
+          if (blockPreVerifyTemporarily) {
+            throw IOException("verify unavailable right after rotate timeout")
+          }
+          val ok = crypto.verifyCanonicalWithP1363(
+            activePubKeyOnServer!!,
+            QrFriendsCrypto.buildCanonicalString("POST", "/v1/auth/verify", req.headers["X-QR-Timestamp"]!!.toLong(), req.headers["X-QR-Nonce"]!!, req.bodyBytes!!),
+            req.headers["X-QR-Signature"]!!,
+          )
+          if (ok) HttpResponseData(200, """{"ok":true,"data":{"authenticated":true,"id":"5005","server_time":1760000012}}""")
+          else HttpResponseData(401, """{"ok":false,"error":{"code":"INVALID_SIGNATURE"}}""")
+        }
+        req.url.endsWith("/v1/referrals/sync") -> HttpResponseData(200, """{"ok":true,"data":{"id":"5005","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000015}}""")
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000010L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("rot.timeout", "Timeout", "SenhaForte#123", "5005", null) as AuthActionOutcome.Success
+        val acctId = reg.accountId
+        val oldAlias = db.accountDao().getById(acctId)!!.remoteKeyAlias!!
+
+        // Caso extremo: rotate-key perde a resposta HTTP pós-commit E verify fallback também falha momentaneamente
+        blockPreVerifyTemporarily = true
+        val rotPending = repo.rotateRemoteKey()
+        assertTrue(rotPending is RemoteSyncTriggerOutcome.Pending)
+
+        val midAcct = db.accountDao().getById(acctId)!!
+        val pendingAlias = midAcct.pendingRotationKeyAlias!!
+        assertEquals(oldAlias, midAcct.remoteKeyAlias)
+        // Ambas as chaves foram preservadas no Keystore (NUNCA excluiu a nova chave!)
+        assertTrue(crypto.hasKey(oldAlias))
+        assertTrue(crypto.hasKey(pendingAlias))
+
+        // Rede volta: verifyAuth confirma a nova chave sem precisar re-assinar com a antiga, limpa a antiga e conclui
+        blockPreVerifyTemporarily = false
+        val recovered = repo.syncReferrals(force = true)
+        assertTrue(recovered is RemoteSyncTriggerOutcome.Synced)
+
+        val finalAcct = db.accountDao().getById(acctId)!!
+        assertEquals(pendingAlias, finalAcct.remoteKeyAlias)
+        assertNull(finalAcct.pendingRotationKeyAlias)
+        assertFalse(crypto.hasKey(oldAlias))
+        assertTrue(crypto.hasKey(pendingAlias))
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `28_app_restart_during_key_rotation_recovers_with_same_idempotency_key_on_new_repository`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "test_rotation_restart_recovery.db"
+    context.deleteDatabase(dbName)
+
+    val moshi = newTestMoshi()
+    val sharedKeyProvider = InMemoryTestEcdsaKeyProvider()
+    val crypto = QrFriendsCrypto(sharedKeyProvider)
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var activePubKeyOnServer: String? = null
+    var failRotateCalls = true
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"6006","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> {
+          activePubKeyOnServer = JSONObject(String(req.bodyBytes!!, StandardCharsets.UTF_8)).getString("public_key")
+          HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"6006","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        }
+        req.url.endsWith("/v1/auth/rotate-key") -> {
+          if (failRotateCalls) throw IOException("App killed during rotate HTTP call")
+          val ok = crypto.verifyCanonicalWithP1363(
+            activePubKeyOnServer!!,
+            QrFriendsCrypto.buildCanonicalString("POST", "/v1/auth/rotate-key", req.headers["X-QR-Timestamp"]!!.toLong(), req.headers["X-QR-Nonce"]!!, req.bodyBytes!!),
+            req.headers["X-QR-Signature"]!!,
+          )
+          if (!ok) {
+            HttpResponseData(401, """{"ok":false,"error":{"code":"INVALID_SIGNATURE"}}""")
+          } else {
+            activePubKeyOnServer = JSONObject(String(req.bodyBytes!!, StandardCharsets.UTF_8)).getString("new_public_key")
+            HttpResponseData(200, """{"ok":true,"data":{"id":"6006","rotated":true,"commit":"rot-restart","server_time":1760000020}}""")
+          }
+        }
+        req.url.endsWith("/v1/auth/verify") -> {
+          val ok = crypto.verifyCanonicalWithP1363(
+            activePubKeyOnServer!!,
+            QrFriendsCrypto.buildCanonicalString("POST", "/v1/auth/verify", req.headers["X-QR-Timestamp"]!!.toLong(), req.headers["X-QR-Nonce"]!!, req.bodyBytes!!),
+            req.headers["X-QR-Signature"]!!,
+          )
+          if (ok) HttpResponseData(200, """{"ok":true,"data":{"authenticated":true,"id":"6006","server_time":1760000025}}""")
+          else HttpResponseData(401, """{"ok":false,"error":{"code":"INVALID_SIGNATURE"}}""")
+        }
+        req.url.endsWith("/v1/referrals/sync") -> HttpResponseData(200, """{"ok":true,"data":{"id":"6006","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000030}}""")
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val db1 = Room.databaseBuilder(context, QrCashDatabase::class.java, dbName)
+      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3, QrCashDatabase.MIGRATION_3_4)
+      .allowMainThreadQueries()
+      .build()
+    val acctId: String
+    val oldAlias: String
+    val savedPendingAlias: String
+    val savedIdempotencyKey: String
+
+    try {
+      runBlocking {
+        val gw1 = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000010L })
+        val repo1 = LocalEcosystemRepository(db1, vault, crypto, gw1, moshi = moshi)
+        val reg = repo1.registerAccount("rot.restart", "Restart", "SenhaForte#123", "6006", null) as AuthActionOutcome.Success
+        acctId = reg.accountId
+        oldAlias = db1.accountDao().getById(acctId)!!.remoteKeyAlias!!
+
+        val firstTry = repo1.rotateRemoteKey()
+        assertTrue(firstTry is RemoteSyncTriggerOutcome.Pending)
+        val persisted = db1.accountDao().getById(acctId)!!
+        savedPendingAlias = persisted.pendingRotationKeyAlias!!
+        savedIdempotencyKey = persisted.pendingRotationIdempotencyKey!!
+      }
+    } finally {
+      db1.close()
+    }
+
+    // Simula reinicialização completa do app (nova instância Room + novo Repository + relógio posterior)
+    failRotateCalls = false
+    val db2 = Room.databaseBuilder(context, QrCashDatabase::class.java, dbName)
+      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3, QrCashDatabase.MIGRATION_3_4)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      runBlocking {
+        val gw2 = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000025L })
+        val repo2 = LocalEcosystemRepository(db2, vault, crypto, gw2, moshi = moshi)
+        repo2.setActiveAccountId(acctId)
+
+        val recovery = repo2.syncOnConnectivityRestoredIfPending()
+        assertTrue(recovery is RemoteSyncTriggerOutcome.Synced)
+
+        val finalAcct = db2.accountDao().getById(acctId)!!
+        assertEquals(savedPendingAlias, finalAcct.remoteKeyAlias)
+        assertNull(finalAcct.pendingRotationKeyAlias)
+        assertFalse(crypto.hasKey(oldAlias))
+        assertTrue(crypto.hasKey(savedPendingAlias))
+
+        val rotateReqs = transport.recordedRequests.filter { it.url.endsWith("/v1/auth/rotate-key") }
+        assertEquals(2, rotateReqs.size)
+        assertEquals(savedIdempotencyKey, rotateReqs[0].headers["Idempotency-Key"])
+        assertEquals(savedIdempotencyKey, rotateReqs[1].headers["Idempotency-Key"])
+      }
+    } finally {
+      db2.close()
+      context.deleteDatabase(dbName)
+    }
+  }
+
+  @Test
+  fun `29_interrupted_pagination_on_page_2_preserves_page_1_does_not_mark_synced_and_resumes_safely`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var phase = 0
+    val seenSinceParams = mutableListOf<String?>()
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"7007","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"7007","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> {
+          val since = JSONObject(String(req.bodyBytes!!, StandardCharsets.UTF_8)).optString("since", "").takeIf { it.isNotBlank() }
+          seenSinceParams.add(since)
+          phase++
+          when (phase) {
+            1 -> HttpResponseData(200, """{"ok":true,"data":{"id":"7007","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000000}}""")
+            2 -> HttpResponseData(
+              200,
+              """{"ok":true,"data":{"id":"7007","events":[
+                {"event_id":"evt-p1","type":"referral.created","role":"referrer","referrer_id":"7007","referee_id":"7101","created_at":"2026-12-12T01:00:00Z"}
+              ],"count":1,"total_matching":2,"cursor":"2026-12-12T01:00:00Z","has_more":true,"server_time":1760000010}}""",
+            )
+            3 -> throw IOException("Drop on page 2")
+            else -> HttpResponseData(
+              200,
+              """{"ok":true,"data":{"id":"7007","events":[
+                {"event_id":"evt-p2","type":"referral.created","role":"referrer","referrer_id":"7007","referee_id":"7102","created_at":"2026-12-12T02:00:00Z"}
+              ],"count":1,"total_matching":2,"cursor":"2026-12-12T02:00:00Z","has_more":false,"server_time":1760000020}}""",
+            )
+          }
+        }
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("page.resume", "Page", "SenhaForte#123", "7007", null) as AuthActionOutcome.Success
+        val acctId = reg.accountId
+
+        val interrupted = repo.syncReferrals(force = true)
+        assertTrue(interrupted is RemoteSyncTriggerOutcome.Pending)
+        assertEquals(RemoteSyncPhase.PENDING_RETRY, repo.remoteSyncPhase.value)
+        // Página 1 foi salva com segurança junto com o cursor parcial
+        assertEquals(5_000_000L, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
+        assertEquals("2026-12-12T01:00:00Z", db.accountDao().getById(acctId)!!.lastReferralSyncCursor)
+
+        // Retomada automática usa o cursor salvo da página 1 e conclui na página 2 sem duplicar evt-p1
+        val resumed = repo.syncOnConnectivityRestoredIfPending()
+        assertTrue(resumed is RemoteSyncTriggerOutcome.Synced)
+        assertEquals(RemoteSyncPhase.SYNCED, repo.remoteSyncPhase.value)
+        assertEquals(10_000_000L, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
+        assertEquals("2026-12-12T01:00:00Z", seenSinceParams.last())
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `30_stalled_non_advancing_cursor_or_incomplete_page_blocks_instead_of_marking_synced`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var mode = "INIT"
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"8008","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"8008","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> when (mode) {
+          "INIT" -> HttpResponseData(200, """{"ok":true,"data":{"id":"8008","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000000}}""")
+          "STALLED" -> HttpResponseData(
+            200,
+            """{"ok":true,"data":{"id":"8008","events":[
+              {"event_id":"evt-tie-1","type":"referral.created","role":"referrer","referrer_id":"8008","referee_id":"8101","created_at":"2026-12-12T03:00:00Z"}
+            ],"count":1,"total_matching":5,"cursor":"2026-12-12T03:00:00Z","has_more":true,"server_time":1760000010}}""",
+          )
+          else -> HttpResponseData(
+            200,
+            // has_more = true sem cursor (payload incompleto)
+            """{"ok":true,"data":{"id":"8008","events":[],"count":0,"total_matching":2,"cursor":null,"has_more":true,"server_time":1760000020}}""",
+          )
+        }
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("stalled.user", "Stalled", "SenhaForte#123", "8008", null) as AuthActionOutcome.Success
+        val acctId = reg.accountId
+        db.accountDao().update(db.accountDao().getById(acctId)!!.copy(lastReferralSyncCursor = "2026-12-12T03:00:00Z"))
+
+        mode = "STALLED"
+        val stalledRes = repo.syncReferrals(force = true)
+        assertTrue(stalledRes is RemoteSyncTriggerOutcome.Failed)
+        assertEquals(RemoteSyncPhase.ERROR, repo.remoteSyncPhase.value)
+        assertNotNull(db.accountDao().getById(acctId)!!.lastReferralSyncError)
+
+        mode = "MISSING_CURSOR"
+        val missingCursorRes = repo.syncReferrals(force = true)
+        assertTrue(missingCursorRes is RemoteSyncTriggerOutcome.Pending)
+        assertEquals(RemoteSyncPhase.PENDING_RETRY, repo.remoteSyncPhase.value)
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `31_healthcheck_parses_real_root_json_and_validates_all_required_fields`() = runBlocking {
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    var body = """
+      {
+        "status": "ok",
+        "api_version": "1.2.0",
+        "schema_version": 2,
+        "server_time": 1760009999,
+        "github": { "reachable": true },
+        "storage": { "durable_object": true },
+        "registry": { "path": "qr-game/" }
+      }
+    """.trimIndent()
+    val transport = MockApiTransport { HttpResponseData(200, body) }
+    val gateway = QrFriendsApiGateway(crypto, transport, newTestMoshi())
+
+    val okResult = gateway.checkHealth()
+    assertTrue(okResult.isSuccess)
+    val info = okResult.getOrThrow()
+    assertEquals("ok", info.status)
+    assertEquals("1.2.0", info.apiVersion)
+    assertEquals(2, info.schemaVersion)
+    assertEquals(1760009999L, info.serverTimeSeconds)
+    assertTrue(info.githubReachable)
+    assertEquals("true", info.storageDurableObject)
+    assertEquals("qr-game/", info.registryPath)
+
+    // Falha se registry.path ou storage.durable_object estiverem ausentes
+    body = """{"status":"ok","api_version":"1.2.0","schema_version":2,"github":{"reachable":true},"storage":{}}"""
+    assertTrue(gateway.checkHealth().isFailure)
+  }
+
+  @Test
+  fun `32_inconsistent_events_wrong_owner_unknown_role_self_referral_invalid_type_not_credited_or_marked_processed`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var syncStep = 0
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"9009","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"9009","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> {
+          syncStep++
+          if (syncStep == 1) {
+            HttpResponseData(200, """{"ok":true,"data":{"id":"9009","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000000}}""")
+          } else {
+            HttpResponseData(
+              200,
+              """{"ok":true,"data":{"id":"9009","events":[
+                {"event_id":"evt-bad-owner","type":"referral.created","role":"referrer","referrer_id":"1111","referee_id":"2222","created_at":"2026-12-12T04:00:00Z"},
+                {"event_id":"evt-bad-role","type":"referral.created","role":"admin","referrer_id":"9009","referee_id":"2222","created_at":"2026-12-12T04:00:00Z"},
+                {"event_id":"evt-bad-self","type":"referral.created","role":"referrer","referrer_id":"9009","referee_id":"9009","created_at":"2026-12-12T04:00:00Z"},
+                {"event_id":"evt-bad-type","type":"referral.hacked","role":"referrer","referrer_id":"9009","referee_id":"2222","created_at":"2026-12-12T04:00:00Z"}
+              ],"count":4,"total_matching":4,"cursor":"2026-12-12T04:00:00Z","has_more":false,"server_time":1760000010}}""",
+            )
+          }
+        }
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("integrity.user", "Integrity", "SenhaForte#123", "9009", null) as AuthActionOutcome.Success
+        val acctId = reg.accountId
+
+        val res = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
+        assertEquals(0, res.newReferralsRewarded)
+        assertEquals(0, res.newEventsCount)
+        assertEquals(0L, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
+        assertEquals(0, db.ledgerDao().listByAccount(acctId).size)
+        assertEquals(0, db.referralEventDao().listByAccount(acctId).size)
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `33_room_failure_during_local_credit_rolls_back_without_marking_event_processed`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    var syncPhase = 0
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"9111","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"9111","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> {
+          syncPhase++
+          if (syncPhase == 1) {
+            HttpResponseData(200, """{"ok":true,"data":{"id":"9111","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000000}}""")
+          } else {
+            HttpResponseData(
+              200,
+              """{"ok":true,"data":{"id":"9111","events":[
+                {"event_id":"evt-tx-rollback-1","type":"referral.created","role":"referrer","referrer_id":"9111","referee_id":"9222","created_at":"2026-12-12T05:00:00Z"}
+              ],"count":1,"total_matching":1,"cursor":"2026-12-12T05:00:00Z","has_more":false,"server_time":1760000010}}""",
+            )
+          }
+        }
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+
+    val gateway = QrFriendsApiGateway(crypto, transport, moshi, nowEpochSecondsProvider = { 1760000000L })
+    val repo = LocalEcosystemRepository(db, vault, crypto, gateway, moshi = moshi)
+
+    try {
+      runBlocking {
+        val reg = repo.registerAccount("rollback.user", "Rollback", "SenhaForte#123", "9111", null) as AuthActionOutcome.Success
+        val acctId = reg.accountId
+
+        // Injeta falha atômica na escrita da carteira dentro da transação Room (Room upsert usa REPLACE/DELETE+INSERT/UPDATE)
+        val sqlite = db.openHelper.writableDatabase
+        sqlite.execSQL(
+          """
+          CREATE TRIGGER fail_wallet_write
+          BEFORE INSERT ON local_wallets
+          BEGIN
+            SELECT RAISE(ABORT, 'simulated_wallet_write_failure');
+          END;
+          """.trimIndent(),
+        )
+        sqlite.execSQL(
+          """
+          CREATE TRIGGER fail_wallet_update
+          BEFORE UPDATE ON local_wallets
+          BEGIN
+            SELECT RAISE(ABORT, 'simulated_wallet_write_failure');
+          END;
+          """.trimIndent(),
+        )
+
+        val failedAttempt = runCatching { repo.syncReferrals(force = true) }
+        assertTrue(failedAttempt.isFailure)
+
+        // Rollback completo: carteira 0, ledger 0, e o evento NÃO foi marcado como processado!
+        assertEquals(0L, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
+        assertEquals(0, db.ledgerDao().listByAccount(acctId).size)
+        assertEquals(0, db.referralEventDao().listByAccount(acctId).size)
+
+        // Remove falha simulada e re-sincroniza -> evento é processado e creditado normalmente
+        sqlite.execSQL("DROP TRIGGER IF EXISTS fail_wallet_write")
+        sqlite.execSQL("DROP TRIGGER IF EXISTS fail_wallet_update")
+
+        val recovery = repo.syncReferrals(force = true) as RemoteSyncTriggerOutcome.Synced
+        assertEquals(1, recovery.newReferralsRewarded)
+        assertEquals(5_000_000L, db.walletDao().getWallet(acctId)!!.usdUnitMicros)
+        assertEquals(1, db.ledgerDao().listByAccount(acctId).size)
+        assertEquals(1, db.referralEventDao().listByAccount(acctId).size)
+      }
+    } finally {
+      db.close()
+    }
   }
 }

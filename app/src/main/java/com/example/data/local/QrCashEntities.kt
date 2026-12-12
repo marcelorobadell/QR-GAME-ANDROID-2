@@ -42,6 +42,9 @@ data class LocalAccountEntity(
   @ColumnInfo(defaultValue = "0")
   val lastReferralSyncEpochMs: Long = 0L,
   val lastReferralSyncError: String? = null,
+  val pendingRotationKeyAlias: String? = null,
+  val pendingRotationPublicKeyBase64: String? = null,
+  val pendingRotationIdempotencyKey: String? = null,
 )
 
 @Entity(tableName = "local_wallets")

@@ -26,6 +26,7 @@ data class BackupAccountDto(
   val createdAtEpochMs: Long,
   val wasRemotelyRegistered: Boolean = false,
   val remotePublicKeyBase64: String? = null,
+  val remoteKeyAlias: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

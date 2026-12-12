@@ -117,6 +117,7 @@ data class LocalEcosystemState(
   val lastReferralSyncEpochMs: Long = 0L,
   val lastReferralSyncError: String? = null,
   val hasLocalEcdsaKey: Boolean = false,
+  val hasPendingKeyRotation: Boolean = false,
   val receipts: List<FiscalReceipt> = emptyList(),
   val ledger: List<LedgerEntry> = emptyList(),
   val conversions: List<ConversionRecord> = emptyList(),
@@ -251,6 +252,7 @@ class LocalEcosystemRepository(
         RemoteRegistrationStatus.valueOf(acct.remoteRegistrationStatus)
       }.getOrDefault(RemoteRegistrationStatus.NOT_REGISTERED)
       val hasKey = acct.remoteKeyAlias?.let { qrFriendsCrypto.hasKey(it) } ?: false
+      val hasPendingRotation = !acct.pendingRotationKeyAlias.isNullOrBlank()
 
       LocalEcosystemState(
         isAuthenticated = true,
@@ -288,6 +290,7 @@ class LocalEcosystemRepository(
         lastReferralSyncEpochMs = acct.lastReferralSyncEpochMs,
         lastReferralSyncError = acct.lastReferralSyncError,
         hasLocalEcdsaKey = hasKey,
+        hasPendingKeyRotation = hasPendingRotation,
         receipts = core.receipts.map { r ->
           FiscalReceipt(
             id = r.id,
@@ -1419,6 +1422,7 @@ class LocalEcosystemRepository(
       RemoteRegistrationStatus.valueOf(account.remoteRegistrationStatus)
     }.getOrDefault(RemoteRegistrationStatus.NOT_REGISTERED)
     if (status == RemoteRegistrationStatus.PENDING ||
+      !account.pendingRotationKeyAlias.isNullOrBlank() ||
       (status == RemoteRegistrationStatus.REGISTERED && !account.lastReferralSyncError.isNullOrBlank())
     ) {
       syncReferrals(force = true)
@@ -1427,6 +1431,122 @@ class LocalEcosystemRepository(
     }
   }
 
+  /**
+   * Complementa localmente recompensas de indicação aprovadas (ex.: eventos `referral.created` de indicado
+   * previamente gravados com 0 micros antes da aprovação definitiva de 5 U$-D para o indicado), sem duplicar créditos.
+   */
+  suspend fun reconcileApprovedReferralRewards(): Int = withContext(Dispatchers.IO) {
+    val accountId = activeAccountId.value ?: return@withContext 0
+    syncMutex.withLock {
+      reconcileApprovedReferralRewardsLocked(accountId)
+    }
+  }
+
+  private suspend fun reconcileApprovedReferralRewardsLocked(accountId: String): Int {
+    val nowMs = nowEpochMsProvider()
+    return database.withTransaction {
+      val account = database.accountDao().getById(accountId) ?: return@withTransaction 0
+      val events = database.referralEventDao().listByAccount(accountId)
+      val refereeEvents = events.filter {
+        it.eventType == "referral.created" &&
+          it.role == "referee" &&
+          it.refereeId == account.referralId &&
+          ReferralIdValidator.isValid(it.referrerId) &&
+          it.referrerId != account.referralId &&
+          (account.referredByReferralId.isNullOrBlank() || account.referredByReferralId == it.referrerId)
+      }
+      if (refereeEvents.isEmpty()) return@withTransaction 0
+
+      val alreadyRewardedElsewhere = refereeEvents.any {
+        it.rewardMicros >= EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS
+      } || database.ledgerDao().countByIdempotencyKey("ref-referee-$accountId") > 0
+
+      if (alreadyRewardedElsewhere) return@withTransaction 0
+
+      val targetEvent = refereeEvents.firstOrNull {
+        it.rewardMicros < EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS
+      } ?: return@withTransaction 0
+
+      val complement = (EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS - targetEvent.rewardMicros)
+        .coerceAtLeast(0L)
+      if (complement <= 0L) return@withTransaction 0
+
+      val wallet = database.walletDao().getWallet(accountId)
+        ?: error("Carteira local ausente ao complementar recompensa de indicado.")
+      val idempotencyKey = "qr-friends-evt-$accountId-${targetEvent.eventId}"
+      val nextUsd = wallet.usdUnitMicros + complement
+
+      val ledgerInserted = database.ledgerDao().insertIgnore(
+        LocalLedgerEntity(
+          id = "ldg-${UUID.randomUUID().toString().take(8)}",
+          accountId = accountId,
+          idempotencyKey = idempotencyKey,
+          title = "QR Friends • Bônus de Indicado #${targetEvent.referrerId}",
+          subtitle = "Recompensa oficial de indicado (5 U\$-D)",
+          unitName = CurrencyUnit.USD_UNIT.name,
+          directionName = LedgerDirection.CREDIT.name,
+          amountRaw = complement,
+          balanceAfterRaw = nextUsd,
+          timestampLabel = "Agora",
+          ruleVersion = wallet.ruleVersion,
+          createdAtEpochMs = nowMs,
+        ),
+      )
+
+      if (ledgerInserted > 0L) {
+        val nextDigest = cryptoVault.computeWalletIntegrityDigest(
+          accountId = accountId,
+          qrCoinBalance = wallet.qrCoinBalance,
+          usdUnitMicros = nextUsd,
+          qrXpBalance = wallet.qrXpBalance,
+          pendingQrCoin = wallet.pendingQrCoin,
+          ruleVersion = wallet.ruleVersion,
+        )
+        database.walletDao().upsert(
+          wallet.copy(
+            usdUnitMicros = nextUsd,
+            integrityDigest = nextDigest,
+            updatedAtEpochMs = nowMs,
+          ),
+        )
+        database.referralEventDao().update(
+          targetEvent.copy(
+            rewardMicros = EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS,
+            processedAtEpochMs = nowMs,
+          ),
+        )
+        database.accountDao().update(
+          account.copy(
+            referredByReferralId = account.referredByReferralId ?: targetEvent.referrerId,
+            referralQualified = true,
+          ),
+        )
+        database.notificationDao().insert(
+          LocalNotificationEntity(
+            id = "not-${UUID.randomUUID().toString().take(8)}",
+            accountId = accountId,
+            title = "Bônus QR Friends Liberado",
+            message = "+${ExactEconomyMath.formatUsdUnit(complement)} creditado(s) pela sua participação como indicado por #${targetEvent.referrerId}.",
+            categoryLabel = "QR Friends",
+            timeAgoLabel = "Agora",
+            isUnread = true,
+            createdAtEpochMs = nowMs,
+          ),
+        )
+        1
+      } else {
+        0
+      }
+    }
+  }
+
+  /**
+   * Rotação resiliente de chave ECDSA:
+   * 1. Se já existir rotação pendente persistida no Room, retoma sem gerar chave concorrente.
+   * 2. Gera e persiste alias/chave pública/Idempotency-Key no Room ANTES do envio HTTP.
+   * 3. Preserva ambas as chaves durante respostas inconclusivas ou reinicialização do app.
+   * 4. Verifica a nova chave via /v1/auth/verify e só exclui a chave antiga após confirmação remota e commit no Room.
+   */
   suspend fun rotateRemoteKey(): RemoteSyncTriggerOutcome = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value
       ?: return@withContext RemoteSyncTriggerOutcome.Failed("Nenhuma conta autenticada.")
@@ -1436,72 +1556,227 @@ class LocalEcosystemRepository(
       if (account.remoteRegistrationStatus != RemoteRegistrationStatus.REGISTERED.name) {
         return@withLock RemoteSyncTriggerOutcome.Failed("Registre sua ID no QR Friends antes de rotacionar a chave.")
       }
-      val currentAlias = account.remoteKeyAlias
-      if (currentAlias.isNullOrBlank() || !qrFriendsCrypto.hasKey(currentAlias)) {
-        return@withLock RemoteSyncTriggerOutcome.Failed("Chave atual não encontrada no Android Keystore.")
+
+      val existingPendingAlias = account.pendingRotationKeyAlias?.takeIf { it.isNotBlank() }
+      if (existingPendingAlias == null) {
+        val currentAlias = account.remoteKeyAlias
+        if (currentAlias.isNullOrBlank() || !qrFriendsCrypto.hasKey(currentAlias)) {
+          return@withLock RemoteSyncTriggerOutcome.Failed("Chave atual não encontrada no Android Keystore.")
+        }
+
+        val nowMs = nowEpochMsProvider()
+        val rawAlias = "qr_friends_ecdsa_v1_${accountId}_rot_$nowMs"
+        val nextAlias = if (rawAlias == currentAlias) "${rawAlias}_next" else rawAlias
+        val newPubB64 = runCatching {
+          qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(nextAlias)
+        }.getOrElse {
+          return@withLock RemoteSyncTriggerOutcome.Failed("Falha ao gerar nova chave ECDSA no Android Keystore.")
+        }
+        val idempotencyKey = "rot-$accountId-$nowMs"
+
+        database.withTransaction {
+          val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+          database.accountDao().update(
+            latest.copy(
+              pendingRotationKeyAlias = nextAlias,
+              pendingRotationPublicKeyBase64 = newPubB64,
+              pendingRotationIdempotencyKey = idempotencyKey,
+              lastReferralSyncError = null,
+            ),
+          )
+        }
       }
 
-      val nowMs = nowEpochMsProvider()
-      val nextAlias = "qr_friends_ecdsa_v1_${accountId}_rot_$nowMs"
-      val newPubB64 = runCatching {
-        qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(nextAlias)
-      }.getOrElse {
-        return@withLock RemoteSyncTriggerOutcome.Failed("Falha ao gerar nova chave ECDSA no Android Keystore.")
-      }
+      reconcilePendingKeyRotationLocked(accountId)
+    }
+  }
 
-      _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
-      val rotateOutcome = referralGateway.rotateKey(
-        referralId = account.referralId,
-        currentKeyAlias = currentAlias,
-        newPublicKeyBase64Url = newPubB64,
-        idempotencyKey = "rot-$accountId-$nowMs",
-      )
+  private suspend fun reconcilePendingKeyRotationLocked(accountId: String): RemoteSyncTriggerOutcome {
+    val account = database.accountDao().getById(accountId)
+      ?: return RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+    val pendingAlias = account.pendingRotationKeyAlias?.takeIf { it.isNotBlank() }
+      ?: return RemoteSyncTriggerOutcome.Synced(0, 0, "Nenhuma rotação de chave pendente.")
+    val oldAlias = account.remoteKeyAlias
 
-      when (rotateOutcome) {
-        is RemoteKeyRotateOutcome.Rotated -> {
+    if (!qrFriendsCrypto.hasKey(pendingAlias)) {
+      val msg = "Nova chave pendente ausente no Keystore; chave anterior preservada."
+      if (!oldAlias.isNullOrBlank() && qrFriendsCrypto.hasKey(oldAlias)) {
+        val oldVerify = referralGateway.verifyAuth(account.referralId, oldAlias)
+        if (oldVerify is RemoteAuthVerifyOutcome.Verified) {
           database.withTransaction {
             val latest = database.accountDao().getById(accountId) ?: return@withTransaction
             database.accountDao().update(
               latest.copy(
-                remoteKeyAlias = nextAlias,
-                remotePublicKeyBase64 = newPubB64,
-                lastReferralSyncError = null,
-              ),
-            )
-            database.notificationDao().insert(
-              LocalNotificationEntity(
-                id = "not-${UUID.randomUUID().toString().take(8)}",
-                accountId = accountId,
-                title = "Chave QR Friends Rotacionada",
-                message = "Nova chave ECDSA P-256 ativada no Android Keystore para a ID ${account.referralId}.",
-                categoryLabel = "Segurança",
-                timeAgoLabel = "Agora",
-                isUnread = true,
-                createdAtEpochMs = nowMs,
+                pendingRotationKeyAlias = null,
+                pendingRotationPublicKeyBase64 = null,
+                pendingRotationIdempotencyKey = null,
+                lastReferralSyncError = msg,
               ),
             )
           }
-          // Mantinha a chave antiga até confirmação no banco; só remove após persistir a nova
-          qrFriendsCrypto.deleteKey(currentAlias)
-          _remoteSyncPhase.value = RemoteSyncPhase.SYNCED
-          RemoteSyncTriggerOutcome.Synced(0, 0, "Chave criptográfica rotacionada com segurança.")
-        }
-        is RemoteKeyRotateOutcome.AuthRejected -> {
-          qrFriendsCrypto.deleteKey(nextAlias)
           _remoteSyncPhase.value = RemoteSyncPhase.ERROR
-          RemoteSyncTriggerOutcome.Failed(rotateOutcome.message)
-        }
-        is RemoteKeyRotateOutcome.TransientError -> {
-          qrFriendsCrypto.deleteKey(nextAlias)
-          _remoteSyncPhase.value = RemoteSyncPhase.ERROR
-          RemoteSyncTriggerOutcome.Failed(rotateOutcome.message)
+          return RemoteSyncTriggerOutcome.Failed(msg)
         }
       }
+      _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+      return RemoteSyncTriggerOutcome.Pending(msg)
+    }
+
+    val pendingPub = account.pendingRotationPublicKeyBase64
+      ?: qrFriendsCrypto.getSec1Base64UrlOrNull(pendingAlias)
+      ?: return RemoteSyncTriggerOutcome.Failed("Falha ao ler chave pública pendente no Keystore.")
+    val idempotencyKey = account.pendingRotationIdempotencyKey ?: "rot-$accountId-${nowEpochMsProvider()}"
+
+    _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
+
+    // Passo 1: verifica se a nova chave já está ativa no servidor (recuperação pós-timeout/crash pós-commit)
+    when (val preVerify = referralGateway.verifyAuth(account.referralId, pendingAlias)) {
+      is RemoteAuthVerifyOutcome.Verified -> {
+        return finalizeConfirmedRotation(accountId, account.referralId, oldAlias, pendingAlias, pendingPub)
+      }
+      is RemoteAuthVerifyOutcome.TransientError -> {
+        val msg = "Confirmação da nova chave pendente (${preVerify.message}). Ambas as chaves foram preservadas."
+        persistPendingRotationError(accountId, msg)
+        _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+        return RemoteSyncTriggerOutcome.Pending(msg)
+      }
+      is RemoteAuthVerifyOutcome.AuthRejected -> Unit // Servidor ainda não ativou a nova chave; prossegue para rotateKey
+    }
+
+    // Passo 2: envia rotateKey assinado pela chave antiga com Idempotency-Key persistida
+    if (oldAlias.isNullOrBlank() || !qrFriendsCrypto.hasKey(oldAlias)) {
+      val msg = "Chave anterior ausente para concluir rotação; nova chave pendente preservada."
+      persistPendingRotationError(accountId, msg)
+      _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+      return RemoteSyncTriggerOutcome.Failed(msg)
+    }
+
+    val rotateOutcome = referralGateway.rotateKey(
+      referralId = account.referralId,
+      currentKeyAlias = oldAlias,
+      newPublicKeyBase64Url = pendingPub,
+      idempotencyKey = idempotencyKey,
+    )
+
+    return when (rotateOutcome) {
+      is RemoteKeyRotateOutcome.Rotated -> {
+        when (val postVerify = referralGateway.verifyAuth(account.referralId, pendingAlias)) {
+          is RemoteAuthVerifyOutcome.Verified -> {
+            finalizeConfirmedRotation(accountId, account.referralId, oldAlias, pendingAlias, pendingPub)
+          }
+          is RemoteAuthVerifyOutcome.TransientError,
+          is RemoteAuthVerifyOutcome.AuthRejected -> {
+            val detail = when (postVerify) {
+              is RemoteAuthVerifyOutcome.TransientError -> postVerify.message
+              is RemoteAuthVerifyOutcome.AuthRejected -> postVerify.message
+              else -> ""
+            }
+            val msg = "Rotação enviada, mas verificação remota da nova chave ainda inconclusiva ($detail). Ambas as chaves preservadas."
+            persistPendingRotationError(accountId, msg)
+            _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+            RemoteSyncTriggerOutcome.Pending(msg)
+          }
+        }
+      }
+      is RemoteKeyRotateOutcome.TransientError -> {
+        // Resposta HTTP perdida/timeout: verifica se o servidor já concluiu a rotação
+        when (val fallbackVerify = referralGateway.verifyAuth(account.referralId, pendingAlias)) {
+          is RemoteAuthVerifyOutcome.Verified -> {
+            finalizeConfirmedRotation(accountId, account.referralId, oldAlias, pendingAlias, pendingPub)
+          }
+          else -> {
+            val msg = "Rotação pendente (${rotateOutcome.message}). Chave antiga e nova preservadas para recuperação segura."
+            persistPendingRotationError(accountId, msg)
+            _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+            RemoteSyncTriggerOutcome.Pending(msg)
+          }
+        }
+      }
+      is RemoteKeyRotateOutcome.AuthRejected -> {
+        // Re-checa a nova chave caso outra tentativa idempotente tenha concluído no servidor
+        if (referralGateway.verifyAuth(account.referralId, pendingAlias) is RemoteAuthVerifyOutcome.Verified) {
+          return finalizeConfirmedRotation(accountId, account.referralId, oldAlias, pendingAlias, pendingPub)
+        }
+        // Apenas limpa a nova chave se a chave antiga estiver comprovadamente ativa e o servidor rejeitou explicitamente a chave pública
+        if (rotateOutcome.code == "INVALID_PUBLIC_KEY" &&
+          referralGateway.verifyAuth(account.referralId, oldAlias) is RemoteAuthVerifyOutcome.Verified
+        ) {
+          database.withTransaction {
+            val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+            database.accountDao().update(
+              latest.copy(
+                pendingRotationKeyAlias = null,
+                pendingRotationPublicKeyBase64 = null,
+                pendingRotationIdempotencyKey = null,
+                lastReferralSyncError = rotateOutcome.message,
+              ),
+            )
+          }
+          qrFriendsCrypto.deleteKey(pendingAlias)
+        } else {
+          persistPendingRotationError(accountId, rotateOutcome.message)
+        }
+        _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+        RemoteSyncTriggerOutcome.Failed(rotateOutcome.message)
+      }
+    }
+  }
+
+  private suspend fun finalizeConfirmedRotation(
+    accountId: String,
+    referralId: String,
+    oldAlias: String?,
+    newAlias: String,
+    newPublicKeyBase64: String,
+  ): RemoteSyncTriggerOutcome {
+    val nowMs = nowEpochMsProvider()
+    val committed = database.withTransaction {
+      val latest = database.accountDao().getById(accountId) ?: return@withTransaction false
+      database.accountDao().update(
+        latest.copy(
+          remoteKeyAlias = newAlias,
+          remotePublicKeyBase64 = newPublicKeyBase64,
+          pendingRotationKeyAlias = null,
+          pendingRotationPublicKeyBase64 = null,
+          pendingRotationIdempotencyKey = null,
+          lastReferralSyncError = null,
+        ),
+      )
+      database.notificationDao().insert(
+        LocalNotificationEntity(
+          id = "not-${UUID.randomUUID().toString().take(8)}",
+          accountId = accountId,
+          title = "Chave QR Friends Rotacionada",
+          message = "Nova chave ECDSA P-256 verificada remotamente e ativada para a ID $referralId.",
+          categoryLabel = "Segurança",
+          timeAgoLabel = "Agora",
+          isUnread = true,
+          createdAtEpochMs = nowMs,
+        ),
+      )
+      true
+    }
+    if (!committed) {
+      _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+      return RemoteSyncTriggerOutcome.Failed("Falha ao persistir rotação no banco local; ambas as chaves preservadas.")
+    }
+    if (!oldAlias.isNullOrBlank() && oldAlias != newAlias) {
+      qrFriendsCrypto.deleteKey(oldAlias)
+    }
+    _remoteSyncPhase.value = RemoteSyncPhase.SYNCED
+    return RemoteSyncTriggerOutcome.Synced(0, 0, "Chave criptográfica verificada e rotacionada com segurança.")
+  }
+
+  private suspend fun persistPendingRotationError(accountId: String, message: String) {
+    database.withTransaction {
+      val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+      database.accountDao().update(latest.copy(lastReferralSyncError = message))
     }
   }
 
   private suspend fun attemptRemoteRegistrationAndSync(accountId: String): RemoteSyncTriggerOutcome =
     syncMutex.withLock {
+      reconcileApprovedReferralRewardsLocked(accountId)
       var account = database.accountDao().getById(accountId)
         ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
 
@@ -1551,7 +1826,6 @@ class LocalEcosystemRepository(
           }
 
           is RemoteRegisterOutcome.ConflictAlreadyRegistered -> {
-            // Verifica se a própria chave local já possui esta ID (ex.: timeout pós-commit antes de salvar local)
             val verify = referralGateway.verifyAuth(account.referralId, keyAlias)
             if (verify is RemoteAuthVerifyOutcome.Verified) {
               database.withTransaction {
@@ -1628,6 +1902,15 @@ class LocalEcosystemRepository(
         return@withLock RemoteSyncTriggerOutcome.Pending("Registro remoto pendente.")
       }
 
+      // Recuperação automática de rotação pendente após queda/reinicialização
+      if (!account.pendingRotationKeyAlias.isNullOrBlank()) {
+        val rotOutcome = reconcilePendingKeyRotationLocked(accountId)
+        account = database.accountDao().getById(accountId) ?: account
+        if (!account.pendingRotationKeyAlias.isNullOrBlank()) {
+          return@withLock rotOutcome
+        }
+      }
+
       val keyAlias = account.remoteKeyAlias
       if (keyAlias.isNullOrBlank() || !qrFriendsCrypto.hasKey(keyAlias)) {
         val msg = "Chave ECDSA do aparelho ausente no Android Keystore."
@@ -1648,9 +1931,17 @@ class LocalEcosystemRepository(
       var currentSince: String? = account.lastReferralSyncCursor
       var totalNewEvents = 0
       var totalNewRewards = 0
+      var totalRewardedMicros = 0L
+      var totalInconsistentSkipped = 0
       var pageCounter = 0
+      var stalledCursorMessage: String? = null
+      var hasPendingPages = false
 
-      while (pageCounter < MAX_SYNC_PAGES) {
+      while (true) {
+        if (pageCounter >= MAX_SYNC_PAGES) {
+          hasPendingPages = true
+          break
+        }
         pageCounter++
         val pageRes = referralGateway.syncReferralsPage(
           referralId = account.referralId,
@@ -1664,30 +1955,51 @@ class LocalEcosystemRepository(
             val nowMs = nowEpochMsProvider()
             var newInPage = 0
             var rewardedInPage = 0
+            var microsInPage = 0L
+            var skippedInPage = 0
+
+            val nextCursor = pageRes.cursor
+            val isStalledCursor = pageRes.hasMore && (nextCursor.isNullOrBlank() || nextCursor == currentSince)
+
             database.withTransaction {
               pageRes.events.forEach { ev ->
                 val result = applyReferralEventInsideTransaction(accountId, ev, nowMs)
                 if (result.inserted) newInPage++
-                if (result.rewarded) rewardedInPage++
+                if (result.rewarded) {
+                  rewardedInPage++
+                  microsInPage += result.rewardedMicros
+                }
+                if (result.skippedInconsistent) skippedInPage++
               }
               val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              val errorNote = if (isStalledCursor) {
+                "Paginação bloqueada: cursor '$nextCursor' não avançou com has_more=true (empate de timestamp sem desempate na API)."
+              } else if (skippedInPage > 0) {
+                "Alguns eventos remotos inconsistentes foram ignorados por proteção de integridade."
+              } else {
+                null
+              }
               database.accountDao().update(
                 latest.copy(
-                  lastReferralSyncCursor = pageRes.cursor ?: latest.lastReferralSyncCursor,
+                  lastReferralSyncCursor = if (!isStalledCursor && !nextCursor.isNullOrBlank()) nextCursor else latest.lastReferralSyncCursor,
                   lastReferralSyncEpochMs = nowMs,
-                  lastReferralSyncError = null,
+                  lastReferralSyncError = errorNote,
                 ),
               )
             }
+
             totalNewEvents += newInPage
             totalNewRewards += rewardedInPage
+            totalRewardedMicros += microsInPage
+            totalInconsistentSkipped += skippedInPage
 
-            val nextCursor = pageRes.cursor
-            if (!pageRes.hasMore || nextCursor.isNullOrBlank()) {
+            if (!pageRes.hasMore) {
               break
             }
-            // Proteção contra loop infinito quando há empate de timestamp e cursor não avança
-            if (nextCursor == currentSince && newInPage == 0) {
+            if (isStalledCursor) {
+              stalledCursorMessage =
+                "Paginação bloqueada na página $pageCounter: cursor '$nextCursor' não avançou com has_more=true. " +
+                "A API /v1/referrals/sync pagina apenas por 'since' sem cursor composto."
               break
             }
             currentSince = nextCursor
@@ -1707,16 +2019,35 @@ class LocalEcosystemRepository(
               val latest = database.accountDao().getById(accountId) ?: return@withTransaction
               database.accountDao().update(latest.copy(lastReferralSyncError = pageRes.message))
             }
-            _remoteSyncPhase.value = RemoteSyncPhase.ERROR
-            return@withLock RemoteSyncTriggerOutcome.Failed(pageRes.message)
+            _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+            return@withLock RemoteSyncTriggerOutcome.Pending(
+              "Sincronização interrompida (${pageRes.message}). Os eventos já salvos foram preservados para retomada segura.",
+            )
           }
         }
+      }
+
+      if (stalledCursorMessage != null) {
+        _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+        return@withLock RemoteSyncTriggerOutcome.Failed(stalledCursorMessage)
+      }
+
+      if (hasPendingPages) {
+        val pendingMsg = "Sincronização parcial: limite de $MAX_SYNC_PAGES páginas atingido com páginas pendentes no servidor."
+        database.withTransaction {
+          val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+          database.accountDao().update(latest.copy(lastReferralSyncError = pendingMsg))
+        }
+        _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+        return@withLock RemoteSyncTriggerOutcome.Pending(pendingMsg)
       }
 
       _remoteSyncPhase.value = RemoteSyncPhase.SYNCED
       val summary = when {
         totalNewRewards > 0 ->
-          "$totalNewRewards nova(s) indicação(ões) confirmada(s)! +${ExactEconomyMath.formatUsdUnit(totalNewRewards * EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS)} creditado(s)."
+          "$totalNewRewards nova(s) recompensa(s) de indicação confirmada(s)! +${ExactEconomyMath.formatUsdUnit(totalRewardedMicros)} creditado(s)."
+        totalInconsistentSkipped > 0 ->
+          "Sincronização concluída ($totalInconsistentSkipped evento(s) inconsistente(s) bloqueado(s))."
         totalNewEvents > 0 ->
           "Sincronização QR Friends concluída ($totalNewEvents evento(s) atualizado(s))."
         else ->
@@ -1725,7 +2056,12 @@ class LocalEcosystemRepository(
       RemoteSyncTriggerOutcome.Synced(totalNewEvents, totalNewRewards, summary)
     }
 
-  private data class EventApplyResult(val inserted: Boolean, val rewarded: Boolean)
+  private data class EventApplyResult(
+    val inserted: Boolean,
+    val rewarded: Boolean,
+    val rewardedMicros: Long = 0L,
+    val skippedInconsistent: Boolean = false,
+  )
 
   private suspend fun applyReferralEventInsideTransaction(
     accountId: String,
@@ -1733,84 +2069,184 @@ class LocalEcosystemRepository(
     nowMs: Long,
   ): EventApplyResult {
     val account = database.accountDao().getById(accountId) ?: return EventApplyResult(false, false)
+
+    // Validação estrita de integridade e pertencimento à conta autenticada (ANOTAÇÃO 006)
+    if (event.eventId.isBlank() ||
+      event.type != "referral.created" ||
+      event.createdAt.isBlank() ||
+      !ReferralIdValidator.isValid(event.referrerId) ||
+      !ReferralIdValidator.isValid(event.refereeId) ||
+      event.referrerId == event.refereeId
+    ) {
+      return EventApplyResult(inserted = false, rewarded = false, skippedInconsistent = true)
+    }
+
     val effectiveRole = when (event.role?.lowercase(Locale.US)) {
       "referrer" -> "referrer"
       "referee" -> "referee"
-      else -> if (event.referrerId == account.referralId) "referrer" else "referee"
+      else -> return EventApplyResult(inserted = false, rewarded = false, skippedInconsistent = true)
     }
 
-    val rewardMicros = if (event.type == "referral.created" && effectiveRole == "referrer") {
-      EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS
-    } else {
-      0L
+    val belongsToAccount = when (effectiveRole) {
+      "referrer" -> event.referrerId == account.referralId
+      "referee" -> event.refereeId == account.referralId &&
+        (account.referredByReferralId.isNullOrBlank() || account.referredByReferralId == event.referrerId)
+      else -> false
+    }
+    if (!belongsToAccount) {
+      return EventApplyResult(inserted = false, rewarded = false, skippedInconsistent = true)
     }
 
-    val insertedRow = database.referralEventDao().insertIgnore(
-      LocalReferralEventEntity(
-        rowId = "$accountId:${event.eventId}",
-        accountId = accountId,
-        eventId = event.eventId,
-        eventType = event.type,
-        role = effectiveRole,
-        referrerId = event.referrerId,
-        refereeId = event.refereeId,
-        remoteCreatedAt = event.createdAt,
-        rewardMicros = rewardMicros,
-        processedAtEpochMs = nowMs,
-      ),
-    )
-    if (insertedRow <= 0L) {
+    // Re-verificação idempotente (inclui eventual complemento de indicado que recebeu 0 na v0.9.2)
+    val existingEvent = database.referralEventDao().getByAccountAndEvent(accountId, event.eventId)
+    if (existingEvent != null) {
+      if (effectiveRole == "referee" && existingEvent.rewardMicros < EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS) {
+        val otherRefereePaid = database.referralEventDao().listByAccount(accountId).any {
+          it.eventId != existingEvent.eventId &&
+            it.role == "referee" &&
+            it.rewardMicros >= EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS
+        } || database.ledgerDao().countByIdempotencyKey("ref-referee-$accountId") > 0
+
+        if (!otherRefereePaid) {
+          val complement = (EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS - existingEvent.rewardMicros)
+            .coerceAtLeast(0L)
+          if (complement > 0L) {
+            val wallet = database.walletDao().getWallet(accountId)
+              ?: error("Carteira local ausente para complemento de indicado.")
+            val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
+            val nextUsd = wallet.usdUnitMicros + complement
+            val ledgerInserted = database.ledgerDao().insertIgnore(
+              LocalLedgerEntity(
+                id = "ldg-${UUID.randomUUID().toString().take(8)}",
+                accountId = accountId,
+                idempotencyKey = idempotencyKey,
+                title = "QR Friends • Bônus de Indicado #${event.referrerId}",
+                subtitle = "Complemento aprovado (5 U\$-D)",
+                unitName = CurrencyUnit.USD_UNIT.name,
+                directionName = LedgerDirection.CREDIT.name,
+                amountRaw = complement,
+                balanceAfterRaw = nextUsd,
+                timestampLabel = "Agora",
+                ruleVersion = wallet.ruleVersion,
+                createdAtEpochMs = nowMs,
+              ),
+            )
+            if (ledgerInserted > 0L) {
+              val nextDigest = cryptoVault.computeWalletIntegrityDigest(
+                accountId = accountId,
+                qrCoinBalance = wallet.qrCoinBalance,
+                usdUnitMicros = nextUsd,
+                qrXpBalance = wallet.qrXpBalance,
+                pendingQrCoin = wallet.pendingQrCoin,
+                ruleVersion = wallet.ruleVersion,
+              )
+              database.walletDao().upsert(
+                wallet.copy(
+                  usdUnitMicros = nextUsd,
+                  integrityDigest = nextDigest,
+                  updatedAtEpochMs = nowMs,
+                ),
+              )
+              database.referralEventDao().update(
+                existingEvent.copy(
+                  rewardMicros = EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS,
+                  processedAtEpochMs = nowMs,
+                ),
+              )
+              database.notificationDao().insert(
+                LocalNotificationEntity(
+                  id = "not-${UUID.randomUUID().toString().take(8)}",
+                  accountId = accountId,
+                  title = "Bônus QR Friends Liberado",
+                  message = "+${ExactEconomyMath.formatUsdUnit(complement)} creditado(s) pela indicação recebida de #${event.referrerId}.",
+                  categoryLabel = "QR Friends",
+                  timeAgoLabel = "Agora",
+                  isUnread = true,
+                  createdAtEpochMs = nowMs,
+                ),
+              )
+              return EventApplyResult(inserted = false, rewarded = true, rewardedMicros = complement)
+            }
+          }
+        }
+      }
       return EventApplyResult(inserted = false, rewarded = false)
     }
 
-    if (event.type == "referral.created" && effectiveRole == "referrer") {
-      val wallet = database.walletDao().getWallet(accountId) ?: return EventApplyResult(true, false)
-      val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
-      val nextUsd = wallet.usdUnitMicros + rewardMicros
+    val wallet = database.walletDao().getWallet(accountId)
+      ?: error("Carteira local ausente ao processar evento QR Friends.")
+    val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
 
-      val ledgerInserted = database.ledgerDao().insertIgnore(
-        LocalLedgerEntity(
-          id = "ldg-${UUID.randomUUID().toString().take(8)}",
-          accountId = accountId,
-          idempotencyKey = idempotencyKey,
-          title = "QR Friends • Indicação #${event.refereeId}",
-          subtitle = "Evento confirmado na API QR Friends",
-          unitName = CurrencyUnit.USD_UNIT.name,
-          directionName = LedgerDirection.CREDIT.name,
-          amountRaw = rewardMicros,
-          balanceAfterRaw = nextUsd,
-          timestampLabel = "Agora",
-          ruleVersion = wallet.ruleVersion,
-          createdAtEpochMs = nowMs,
-        ),
-      )
+    if (effectiveRole == "referrer") {
+      val existingGuest = database.referralDao().findByOwnerAndGuestReferralId(accountId, event.refereeId)
+      val legacyLedgerPaid = database.ledgerDao().listByAccount(accountId)
+        .filter {
+          it.unitName == CurrencyUnit.USD_UNIT.name &&
+            it.directionName == LedgerDirection.CREDIT.name &&
+            (
+              (it.idempotencyKey.startsWith("ref-qual-") &&
+                (it.title.contains("#${event.refereeId}") || it.subtitle.contains("#${event.refereeId}"))) ||
+                (existingGuest != null && it.idempotencyKey == existingGuest.eventIdempotencyKey)
+              )
+        }
+        .sumOf { it.amountRaw }
 
-      if (ledgerInserted > 0L) {
-        val nextDigest = cryptoVault.computeWalletIntegrityDigest(
-          accountId = accountId,
-          qrCoinBalance = wallet.qrCoinBalance,
-          usdUnitMicros = nextUsd,
-          qrXpBalance = wallet.qrXpBalance,
-          pendingQrCoin = wallet.pendingQrCoin,
-          ruleVersion = wallet.ruleVersion,
-        )
-        database.walletDao().upsert(
-          wallet.copy(
-            usdUnitMicros = nextUsd,
-            integrityDigest = nextDigest,
-            updatedAtEpochMs = nowMs,
+      val guestPaid = if (existingGuest != null && existingGuest.statusName == ReferralStatus.QUALIFIED.name) {
+        existingGuest.rewardMicros
+      } else {
+        0L
+      }
+      val alreadyPaidMicros = maxOf(guestPaid, legacyLedgerPaid)
+      val rewardToCredit = (EconomyRulesConfig.REFERRAL_REFERRER_REWARD_USD_MICROS - alreadyPaidMicros)
+        .coerceAtLeast(0L)
+
+      var creditedNow = false
+      if (rewardToCredit > 0L) {
+        val nextUsd = wallet.usdUnitMicros + rewardToCredit
+        val ledgerInserted = database.ledgerDao().insertIgnore(
+          LocalLedgerEntity(
+            id = "ldg-${UUID.randomUUID().toString().take(8)}",
+            accountId = accountId,
+            idempotencyKey = idempotencyKey,
+            title = "QR Friends • Indicação #${event.refereeId}",
+            subtitle = "Evento confirmado na API QR Friends",
+            unitName = CurrencyUnit.USD_UNIT.name,
+            directionName = LedgerDirection.CREDIT.name,
+            amountRaw = rewardToCredit,
+            balanceAfterRaw = nextUsd,
+            timestampLabel = "Agora",
+            ruleVersion = wallet.ruleVersion,
+            createdAtEpochMs = nowMs,
           ),
         )
+        if (ledgerInserted > 0L) {
+          val nextDigest = cryptoVault.computeWalletIntegrityDigest(
+            accountId = accountId,
+            qrCoinBalance = wallet.qrCoinBalance,
+            usdUnitMicros = nextUsd,
+            qrXpBalance = wallet.qrXpBalance,
+            pendingQrCoin = wallet.pendingQrCoin,
+            ruleVersion = wallet.ruleVersion,
+          )
+          database.walletDao().upsert(
+            wallet.copy(
+              usdUnitMicros = nextUsd,
+              integrityDigest = nextDigest,
+              updatedAtEpochMs = nowMs,
+            ),
+          )
+          creditedNow = true
+        }
       }
 
-      val existingGuest = database.referralDao().findByOwnerAndGuestReferralId(accountId, event.refereeId)
+      val finalGuestRewardMicros = maxOf(alreadyPaidMicros + (if (creditedNow) rewardToCredit else 0L), EconomyRulesConfig.REFERRAL_REFERRER_REWARD_USD_MICROS)
       if (existingGuest != null) {
         database.referralDao().update(
           existingGuest.copy(
             statusName = ReferralStatus.QUALIFIED.name,
             syncStatusName = "SYNCED_REMOTE",
-            rewardMicros = rewardMicros,
-            joinedLabel = "Confirmado em ${formatShortDate(nowMs)}",
+            rewardMicros = maxOf(existingGuest.rewardMicros, finalGuestRewardMicros),
+            joinedLabel = if (existingGuest.joinedLabel.contains("Confirmado em")) existingGuest.joinedLabel else "Confirmado em ${formatShortDate(nowMs)}",
           ),
         )
       } else {
@@ -1823,7 +2259,7 @@ class LocalEcosystemRepository(
             guestDisplayName = "Jogador",
             statusName = ReferralStatus.QUALIFIED.name,
             syncStatusName = "SYNCED_REMOTE",
-            rewardMicros = rewardMicros,
+            rewardMicros = finalGuestRewardMicros,
             joinedLabel = "Confirmado em ${formatShortDate(nowMs)}",
             eventIdempotencyKey = idempotencyKey,
             createdAtEpochMs = nowMs,
@@ -1835,42 +2271,135 @@ class LocalEcosystemRepository(
         .count { it.statusName == ReferralStatus.QUALIFIED.name }
       updateReferralAchievement(accountId, qualifiedCount)
 
-      database.notificationDao().insert(
-        LocalNotificationEntity(
-          id = "not-${UUID.randomUUID().toString().take(8)}",
+      if (creditedNow) {
+        database.notificationDao().insert(
+          LocalNotificationEntity(
+            id = "not-${UUID.randomUUID().toString().take(8)}",
+            accountId = accountId,
+            title = "Indicação Confirmada • #${event.refereeId}",
+            message = "+${ExactEconomyMath.formatUsdUnit(rewardToCredit)} creditado(s) via sincronização QR Friends.",
+            categoryLabel = "QR Friends",
+            timeAgoLabel = "Agora",
+            isUnread = true,
+            createdAtEpochMs = nowMs,
+          ),
+        )
+      }
+
+      // Somente marca o evento como processado após crédito/ledger/carteira concluírem com sucesso
+      database.referralEventDao().insertIgnore(
+        LocalReferralEventEntity(
+          rowId = "$accountId:${event.eventId}",
           accountId = accountId,
-          title = "Indicação Confirmada • #${event.refereeId}",
-          message = "+${ExactEconomyMath.formatUsdUnit(rewardMicros)} creditado(s) via sincronização QR Friends.",
-          categoryLabel = "QR Friends",
-          timeAgoLabel = "Agora",
-          isUnread = true,
-          createdAtEpochMs = nowMs,
+          eventId = event.eventId,
+          eventType = event.type,
+          role = effectiveRole,
+          referrerId = event.referrerId,
+          refereeId = event.refereeId,
+          remoteCreatedAt = event.createdAt,
+          rewardMicros = if (creditedNow) rewardToCredit else alreadyPaidMicros,
+          processedAtEpochMs = nowMs,
         ),
       )
-      return EventApplyResult(inserted = true, rewarded = ledgerInserted > 0L)
-    }
 
-    if (event.type == "referral.created" && effectiveRole == "referee") {
+      return EventApplyResult(
+        inserted = true,
+        rewarded = creditedNow,
+        rewardedMicros = if (creditedNow) rewardToCredit else 0L,
+      )
+    } else {
+      // effectiveRole == "referee"
+      val alreadyPaidAsReferee = database.referralEventDao().listByAccount(accountId).any {
+        it.role == "referee" && it.rewardMicros >= EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS
+      } || database.ledgerDao().countByIdempotencyKey("ref-referee-$accountId") > 0
+
+      val rewardToCredit = if (alreadyPaidAsReferee) 0L else EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS
+      var creditedNow = false
+
+      if (rewardToCredit > 0L) {
+        val nextUsd = wallet.usdUnitMicros + rewardToCredit
+        val ledgerInserted = database.ledgerDao().insertIgnore(
+          LocalLedgerEntity(
+            id = "ldg-${UUID.randomUUID().toString().take(8)}",
+            accountId = accountId,
+            idempotencyKey = idempotencyKey,
+            title = "QR Friends • Bônus de Indicado #${event.referrerId}",
+            subtitle = "Indicação confirmada no registro QR Friends",
+            unitName = CurrencyUnit.USD_UNIT.name,
+            directionName = LedgerDirection.CREDIT.name,
+            amountRaw = rewardToCredit,
+            balanceAfterRaw = nextUsd,
+            timestampLabel = "Agora",
+            ruleVersion = wallet.ruleVersion,
+            createdAtEpochMs = nowMs,
+          ),
+        )
+        if (ledgerInserted > 0L) {
+          val nextDigest = cryptoVault.computeWalletIntegrityDigest(
+            accountId = accountId,
+            qrCoinBalance = wallet.qrCoinBalance,
+            usdUnitMicros = nextUsd,
+            qrXpBalance = wallet.qrXpBalance,
+            pendingQrCoin = wallet.pendingQrCoin,
+            ruleVersion = wallet.ruleVersion,
+          )
+          database.walletDao().upsert(
+            wallet.copy(
+              usdUnitMicros = nextUsd,
+              integrityDigest = nextDigest,
+              updatedAtEpochMs = nowMs,
+            ),
+          )
+          creditedNow = true
+        }
+      }
+
       database.accountDao().update(
         account.copy(
           referredByReferralId = account.referredByReferralId ?: event.referrerId,
           referralQualified = true,
         ),
       )
+
       database.notificationDao().insert(
         LocalNotificationEntity(
           id = "not-${UUID.randomUUID().toString().take(8)}",
           accountId = accountId,
           title = "Vínculo QR Friends Confirmado",
-          message = "Sua participação como indicado por #${event.referrerId} foi confirmada no registro global.",
+          message = if (creditedNow) {
+            "+${ExactEconomyMath.formatUsdUnit(rewardToCredit)} creditado(s) pela sua participação como indicado por #${event.referrerId}."
+          } else {
+            "Sua participação como indicado por #${event.referrerId} foi confirmada no registro global."
+          },
           categoryLabel = "QR Friends",
           timeAgoLabel = "Agora",
           isUnread = true,
           createdAtEpochMs = nowMs,
         ),
       )
+
+      // Somente marca o evento como processado após crédito/ledger/carteira concluírem com sucesso
+      database.referralEventDao().insertIgnore(
+        LocalReferralEventEntity(
+          rowId = "$accountId:${event.eventId}",
+          accountId = accountId,
+          eventId = event.eventId,
+          eventType = event.type,
+          role = effectiveRole,
+          referrerId = event.referrerId,
+          refereeId = event.refereeId,
+          remoteCreatedAt = event.createdAt,
+          rewardMicros = if (creditedNow) rewardToCredit else 0L,
+          processedAtEpochMs = nowMs,
+        ),
+      )
+
+      return EventApplyResult(
+        inserted = true,
+        rewarded = creditedNow,
+        rewardedMicros = if (creditedNow) rewardToCredit else 0L,
+      )
     }
-    return EventApplyResult(inserted = true, rewarded = false)
   }
 
   suspend fun markAllNotificationsRead() = withContext(Dispatchers.IO) {
@@ -1930,7 +2459,7 @@ class LocalEcosystemRepository(
         // Limpa registros anteriores dessa accountId antes de restaurar integralmente
         clearAccountTables(acctDto.accountId)
 
-        val expectedAlias = qrFriendsCrypto.defaultAlias(acctDto.accountId)
+        val expectedAlias = acctDto.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(acctDto.accountId)
         val localPubOnDevice = qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias)
         val restoredRemoteStatus: String
         val restoredKeyAlias: String?
@@ -2216,6 +2745,7 @@ class LocalEcosystemRepository(
         createdAtEpochMs = acct.createdAtEpochMs,
         wasRemotelyRegistered = acct.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name,
         remotePublicKeyBase64 = acct.remotePublicKeyBase64,
+        remoteKeyAlias = acct.remoteKeyAlias,
       ),
       wallet = BackupWalletDto(
         qrCoinBalance = wal.qrCoinBalance,

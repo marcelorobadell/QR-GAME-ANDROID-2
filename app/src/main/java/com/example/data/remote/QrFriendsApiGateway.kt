@@ -148,18 +148,65 @@ class QrFriendsApiGateway(
         val err = parseError(resp.bodyText)
         throw IOException(err.message ?: "Falha ao consultar saúde do serviço (${resp.statusCode}).")
       }
-      val root = JSONObject(resp.bodyText)
-      if (!root.optBoolean("ok", false)) {
-        throw IOException("Resposta inválida do endpoint /v1/health.")
+      val root = runCatching { JSONObject(resp.bodyText) }.getOrElse {
+        throw IOException("JSON inválido retornado por /v1/health.")
       }
-      val data = root.getJSONObject("data")
-      val serverTime = data.optLong("server_time", 0L)
+      val status = root.optString("status", "").trim()
+      if (status.isBlank()) {
+        throw IOException("Campo obrigatório 'status' ausente em /v1/health.")
+      }
+      val apiVersion = root.optString("api_version", "").trim()
+      if (apiVersion.isBlank()) {
+        throw IOException("Campo obrigatório 'api_version' ausente em /v1/health.")
+      }
+      if (!root.has("schema_version") || root.isNull("schema_version")) {
+        throw IOException("Campo obrigatório 'schema_version' ausente em /v1/health.")
+      }
+      val schemaVersion = root.optInt("schema_version", -1)
+      if (schemaVersion <= 0) {
+        throw IOException("Campo 'schema_version' inválido em /v1/health ($schemaVersion).")
+      }
+
+      val githubObj = root.optJSONObject("github")
+        ?: throw IOException("Objeto obrigatório 'github' ausente em /v1/health.")
+      if (!githubObj.has("reachable") || githubObj.isNull("reachable")) {
+        throw IOException("Campo obrigatório 'github.reachable' ausente em /v1/health.")
+      }
+      val githubReachable = githubObj.getBoolean("reachable")
+
+      val storageObj = root.optJSONObject("storage")
+        ?: throw IOException("Objeto obrigatório 'storage' ausente em /v1/health.")
+      if (!storageObj.has("durable_object") || storageObj.isNull("durable_object")) {
+        throw IOException("Campo obrigatório 'storage.durable_object' ausente em /v1/health.")
+      }
+      val rawDurable = storageObj.get("durable_object")
+      val storageDurableObject = when (rawDurable) {
+        is Boolean -> rawDurable.toString()
+        is String -> rawDurable.trim().takeIf { it.isNotEmpty() }
+          ?: throw IOException("Campo 'storage.durable_object' vazio em /v1/health.")
+        is JSONObject -> rawDurable.toString().takeIf { rawDurable.length() > 0 }
+          ?: throw IOException("Objeto 'storage.durable_object' vazio em /v1/health.")
+        else -> rawDurable.toString().trim().takeIf { it.isNotEmpty() }
+          ?: throw IOException("Valor inválido em 'storage.durable_object' em /v1/health.")
+      }
+
+      val registryObj = root.optJSONObject("registry")
+        ?: throw IOException("Objeto obrigatório 'registry' ausente em /v1/health.")
+      val registryPath = registryObj.optString("path", "").trim()
+      if (registryPath.isBlank()) {
+        throw IOException("Campo obrigatório 'registry.path' ausente em /v1/health.")
+      }
+
+      val serverTime = root.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
       RemoteHealthInfo(
-        apiVersion = data.optString("api_version", "unknown"),
-        schemaVersion = data.optInt("schema_version", 2),
+        status = status,
+        apiVersion = apiVersion,
+        schemaVersion = schemaVersion,
         serverTimeSeconds = serverTime,
-        githubReachable = data.optJSONObject("github")?.optBoolean("reachable", false) == true,
+        githubReachable = githubReachable,
+        storageDurableObject = storageDurableObject,
+        registryPath = registryPath,
       )
     }
   }
@@ -454,40 +501,79 @@ class QrFriendsApiGateway(
     if (root.optBoolean("ok", false) && resp.statusCode in 200..299) {
       val data = root.optJSONObject("data")
         ?: return@withContext RemoteSyncOutcome.TransientError("INVALID_PAYLOAD", "Payload sem data.")
+      val returnedId = data.optString("id", "").trim()
+      if (returnedId.isNotEmpty() && returnedId != cleanId) {
+        return@withContext RemoteSyncOutcome.AuthError(
+          code = "USER_ID_MISMATCH",
+          message = "Resposta de sincronização divergente da conta autenticada ($returnedId != $cleanId).",
+        )
+      }
       val serverTime = data.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
       val eventsArr = data.optJSONArray("events")
+        ?: return@withContext RemoteSyncOutcome.TransientError(
+          code = "INCOMPLETE_PAYLOAD",
+          message = "Payload de sincronização incompleto: campo 'events' ausente.",
+        )
       val events = buildList {
-        if (eventsArr != null) {
-          for (i in 0 until eventsArr.length()) {
-            val ev = eventsArr.optJSONObject(i) ?: continue
-            val eventId = ev.optString("event_id", "")
-            val referrer = ev.optString("referrer_id", "")
-            val referee = ev.optString("referee_id", "")
-            val createdAt = ev.optString("created_at", "")
-            if (eventId.isNotBlank() && referrer.isNotBlank() && referee.isNotBlank()) {
-              add(
-                PublicReferralEventEntry(
-                  eventId = eventId,
-                  type = ev.optString("type", "referral.created"),
-                  role = ev.optString("role", "").takeIf { it.isNotBlank() },
-                  referrerId = referrer,
-                  refereeId = referee,
-                  createdAt = createdAt,
-                ),
-              )
-            }
+        for (i in 0 until eventsArr.length()) {
+          val ev = eventsArr.optJSONObject(i)
+            ?: return@withContext RemoteSyncOutcome.TransientError(
+              code = "INCOMPLETE_EVENT",
+              message = "Evento malformado na página de sincronização (índice $i).",
+            )
+          val eventId = ev.optString("event_id", "").trim()
+          val type = ev.optString("type", "").trim()
+          val role = ev.optString("role", "").trim().takeIf { it.isNotBlank() && it != "null" }
+          val referrer = ev.optString("referrer_id", "").trim()
+          val referee = ev.optString("referee_id", "").trim()
+          val createdAt = ev.optString("created_at", "").trim()
+          if (eventId.isBlank() || type.isBlank() || referrer.isBlank() || referee.isBlank() || createdAt.isBlank()) {
+            return@withContext RemoteSyncOutcome.TransientError(
+              code = "INCOMPLETE_EVENT",
+              message = "Evento remoto incompleto na página de sincronização (índice $i).",
+            )
           }
+          add(
+            PublicReferralEventEntry(
+              eventId = eventId,
+              type = type,
+              role = role,
+              referrerId = referrer,
+              refereeId = referee,
+              createdAt = createdAt,
+            ),
+          )
         }
       }
-      val cursor = data.optString("cursor", "").takeIf { it.isNotBlank() && it != "null" }
+      if (data.has("count") && !data.isNull("count")) {
+        val reportedCount = data.optInt("count", -1)
+        if (reportedCount != events.size) {
+          return@withContext RemoteSyncOutcome.TransientError(
+            code = "INCOMPLETE_PAGE_COUNT",
+            message = "Contagem de eventos divergente na resposta ($reportedCount vs ${events.size}).",
+          )
+        }
+      }
+      val hasMore = data.optBoolean("has_more", false)
+      val cursor = if (data.isNull("cursor")) {
+        null
+      } else {
+        data.optString("cursor", "").trim().takeIf { it.isNotBlank() && it != "null" }
+      }
+      if (hasMore && cursor.isNullOrBlank()) {
+        return@withContext RemoteSyncOutcome.TransientError(
+          code = "MISSING_CURSOR",
+          message = "Página incompleta: servidor indicou has_more=true sem cursor válido.",
+        )
+      }
       return@withContext RemoteSyncOutcome.Success(
-        userId = data.optString("id", cleanId),
+        userId = returnedId.ifBlank { cleanId },
         events = events,
         count = data.optInt("count", events.size),
         totalMatching = data.optInt("total_matching", events.size),
         cursor = cursor,
-        hasMore = data.optBoolean("has_more", false),
+        hasMore = hasMore,
         serverTimeSeconds = serverTime,
       )
     }

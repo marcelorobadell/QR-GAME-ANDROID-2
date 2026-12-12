@@ -1,6 +1,6 @@
 # 08 — Contratos Externos, QR Friends (`qr-game-api`) e Legado Backend
 
-> **Diretriz Local-First (`0.9.2-qr-friends`):** O aplicativo Android continua operando integralmente sem o antigo backend Laravel (`backend/` permanece desacoplado em disco). As únicas comunicações externas ativas/previstas são governadas por contratos explícitos em `app/`.
+> **Diretriz Local-First (`0.9.3-qr-friends`):** O aplicativo Android continua operando integralmente sem o antigo backend Laravel (`backend/` permanece desacoplado em disco). As únicas comunicações externas ativas/previstas são governadas por contratos explícitos em `app/`.
 
 ## 1. Exceções Externas Permitidas e Contratos Implementados em `app/`
 1. **Sistema QR Friends — Cloudflare Worker `qr-game-api` v1.2.0 (`domain/referrals/ReferralContracts.kt` + `data/remote/QrFriendsApiGateway.kt`):**
@@ -12,16 +12,16 @@
      - Assinatura ASN.1 DER convertida estritamente para **64 bytes IEEE P1363** (`r[32] || s[32]`) em Base64URL sem padding.
      - String canônica `QRGAME-V1` (6 linhas UTF-8 unidas por `\n`, sem `\n` final): `QRGAME-V1\n<METHOD>\n<PATH>\n<X-QR-Timestamp>\n<X-QR-Nonce>\n<sha256_hex(raw_body)>`.
      - Retry automático para `TIMESTAMP_OUT_OF_WINDOW` ajustando `serverClockOffsetSeconds` e regenerando nonce/timestamp/assinatura.
-     - `Idempotency-Key` persistida (`reg-<accountId>`) nos reenvios de cadastro/rotação mantendo o exato mesmo corpo UTF-8 e renovando `X-QR-Nonce`, `X-QR-Timestamp` e `X-QR-Signature`.
+     - `Idempotency-Key` persistida no Room (`reg-<accountId>` para cadastro e UUID estável por operação para rotação de chave) nos reenvios mantendo o exato mesmo corpo UTF-8 e renovando `X-QR-Nonce`, `X-QR-Timestamp` e `X-QR-Signature`.
    - **Cabeçalhos autenticados:** `Content-Type: application/json`, `X-QR-Id`, `X-QR-Timestamp`, `X-QR-Nonce`, `X-QR-Signature` e `Idempotency-Key` (em registro/rotação).
-   - **Endpoints da API `qr-game-api` v1.2.0:**
-     - `GET /` (descoberta/resumo da API) e `GET /v1/health` (diagnóstico e sincronização de relógio `server_time`)
+   - **Endpoints e Salvaguardas da API `qr-game-api` v1.2.0:**
+     - `GET /` (descoberta/resumo da API) e `GET /v1/health`: parseado diretamente da **raiz do JSON** e validando estritamente `status` (`"ok"`), `api_version`, `schema_version`, `github.reachable`, `storage.durable_object`, `registry.path` e sincronização de `server_time`.
      - `POST /v1/users/check` (consulta disponibilidade sem reservar ID)
      - `POST /v1/referrals/validate` (pré-validação não mutante do indicador)
      - `POST /v1/users/register` (`Idempotency-Key` + `X-QR-*`; cria conta no registro global e vínculo opcional `referred_by`)
-     - `POST /v1/referrals/sync` (`X-QR-*`; paginação `limit = 100`, `since` ISO-8601, tratamento de empate de timestamp)
-     - `POST /v1/auth/verify` (`X-QR-*`; reconciliação e verificação da posse da ID)
-     - `POST /v1/auth/rotate-key` (`Idempotency-Key` + `X-QR-*`; rotação segura da chave ECDSA mantendo a chave anterior até confirmação persistida no Room)
+     - `POST /v1/referrals/sync` (`X-QR-*`; paginação `limit = 100`, `since` ISO-8601): valida `id`, `count == events.size`, campos obrigatórios dos eventos (`event_id`, `type`, `role` explícito, `referrer_id`, `referee_id`, `created_at`) e `cursor` obrigatório quando `has_more = true`; nunca marca `SYNCED` com páginas pendentes (`PENDING_RETRY` ao atingir limite de páginas ou erro transitório posterior) e falha explicitamente (`ERROR`) se o cursor estagnar (`cursor == since`).
+     - `POST /v1/auth/verify` (`X-QR-*`; reconciliação e verificação da posse da ID, inclusive da chave pendente após resposta inconclusiva de rotação)
+     - `POST /v1/auth/rotate-key` (`Idempotency-Key` + `X-QR-*`; persiste chave nova pendente + chave de idempotência antes da chamada HTTP, preserva ambas as chaves diante de timeout/5xx/falha de rede, verifica via `/v1/auth/verify` e só exclui a chave antiga após confirmação remota e commit local no Room).
    - **Minimização de Dados (LGPD):** Nenhuma senha local, hash PBKDF2, username/handle, nota fiscal, saldo ou chave privada é transmitida.
 2. **Consultas Fiscais Externas (`domain/fiscal/ExternalFiscalContract.kt`):**
    - Mantém `LocalOnlyFiscalLookupGateway`, retornando `ExternalFiscalLookupStatus.NotConfiguredLocalOnly`.

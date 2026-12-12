@@ -156,6 +156,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
             repository.setActiveAccountId(null)
           } else {
             repository.setActiveAccountId(activeId)
+            repository.reconcileApprovedReferralRewards()
             val (todayCount, lastTs, txIds) = repository.loadAdUsageForActiveAccount()
             adMobCoordinator.hydrateDailyUsage(todayCount, lastTs, txIds)
           }

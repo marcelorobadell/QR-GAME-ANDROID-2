@@ -19,9 +19,9 @@
   - `UserPreferencesStore.kt`: DataStore de tema (`ThemeMode`), acessibilidade (`reducedMotion`, `hapticsEnabled`, `soundEffectsEnabled`), `onboardingCompleted` e `umpConsentObtained`.
   - `LocalAuthStore.kt`: DataStore da sessão local (`activeAccountId`, `isSessionUnlocked`, `lastActiveEpochMs`, tentativas falhas/lockout, `autoLockMinutes` e `biometricEnabled`).
 - `data/local/`:
-  - `QrCashDatabase.kt`, `QrCashEntities.kt`, `QrCashDaos.kt`: Banco Room **v3** (`qr_cash_game_cache.db`) com `12` tabelas `local_*` e migrações não destrutivas `MIGRATION_1_2` e `MIGRATION_2_3`.
-  - `LocalBackupSnapshot.kt`: DTOs Moshi (`generateAdapter = true`) de exportação e restauração integral da conta local (sem exportar chave privada ECDSA do aparelho).
-  - `LocalEcosystemRepository.kt`: Repositório único reativo (`LocalEcosystemState`) executando todas as mutações críticas em `database.withTransaction`, recalculando o digest HMAC-SHA256 da carteira, processando eventos `referral.created` com idempotência e validando backups importados (`KEY_LOST`).
+  - `QrCashDatabase.kt`, `QrCashEntities.kt`, `QrCashDaos.kt`: Banco Room **v4** (`qr_cash_game_cache.db`) com `12` tabelas `local_*` e migrações não destrutivas `MIGRATION_1_2`, `MIGRATION_2_3` e `MIGRATION_3_4` (persistência prévia de rotação pendente).
+  - `LocalBackupSnapshot.kt`: DTOs Moshi (`generateAdapter = true`) de exportação e restauração integral da conta local (sem exportar chave privada ECDSA do aparelho; preserva `remoteKeyAlias` para restauração no mesmo dispositivo).
+  - `LocalEcosystemRepository.kt`: Repositório único reativo (`LocalEcosystemState`) executando todas as mutações críticas em `database.withTransaction`, recalculando o digest HMAC-SHA256 da carteira, processando eventos `referral.created` (`referrer` e `referee`) com validação estrita, proteção a legados e rotação de chave resiliente.
 - `ui/QrCashViewModel.kt`: `AndroidViewModel` coordenando ciclo de vida (`onAppForegrounded`/`onAppBackgrounded`), cadastro/login/desbloqueio, consultas e sincronização QR Friends, backup SAF, fiscal scan, conversão, store (compra + equipar), missões e AdMob.
 - `ui/screens/` e `MainActivity.kt`: `23` destinos Compose governados pelo Auth Gate (`AppRouteGatePolicy` + `AuthGateScreen`).
 

@@ -211,7 +211,7 @@ fun ActivitiesScreen(
             )
             ActivityPortalTile(
               title = "QR Friends",
-              subtitle = "5 U\$-D por indicação",
+              subtitle = "5 U\$-D para indicador e indicado",
               icon = Icons.Filled.GroupAdd,
               accent = colors.emeraldCredit,
               modifier = Modifier.weight(1f),
@@ -643,10 +643,10 @@ fun FriendsScreen(
           modifier = Modifier.fillMaxWidth(),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Text("5 U\$-D por indicação confirmada", style = MaterialTheme.typography.titleLarge, color = colors.emeraldCredit)
+          Text("5 U\$-D para indicador e indicado", style = MaterialTheme.typography.titleLarge, color = colors.emeraldCredit)
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "Sua ID numérica (4 a 8 dígitos) é autenticada no registro global QR Friends com assinatura ECDSA P-256. Quando um amigo se cadastra com sua ID e você sincroniza, +5 U\$-D são creditados localmente.",
+            text = "Sua ID numérica (4 a 8 dígitos) é autenticada no registro global QR Friends com assinatura ECDSA P-256. Indicador e indicado recebem +5 U\$-D cada após confirmação remota, sem exigência de 1ª NFC-e.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -717,6 +717,16 @@ fun FriendsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = colors.goldPrimary,
             modifier = Modifier.testTag("friends_sync_error"),
+          )
+        }
+
+        if (ecosystem.hasPendingKeyRotation) {
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = "Rotação de chave ECDSA em recuperação: chave antiga e nova chave pendente estão preservadas com segurança até confirmação remota.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.goldPrimary,
+            modifier = Modifier.testTag("friends_pending_rotation_banner"),
           )
         }
 

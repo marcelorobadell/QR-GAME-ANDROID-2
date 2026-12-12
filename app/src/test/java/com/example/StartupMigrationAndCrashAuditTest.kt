@@ -109,15 +109,15 @@ class StartupMigrationAndCrashAuditTest {
       db.version = 1
     }
 
-    // 2. Abre QrCashDatabase v3 aplicando MIGRATION_1_2 e MIGRATION_2_3 explicitamente
+    // 2. Abre QrCashDatabase v4 aplicando MIGRATION_1_2, MIGRATION_2_3 e MIGRATION_3_4 explicitamente
     val migratedDb = Room.databaseBuilder(context, QrCashDatabase::class.java, dbName)
-      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3)
+      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3, QrCashDatabase.MIGRATION_3_4)
       .allowMainThreadQueries()
       .build()
 
     try {
       val sqlite = migratedDb.openHelper.writableDatabase
-      assertEquals(3, sqlite.version)
+      assertEquals(4, sqlite.version)
 
       // Verifica que tabelas legadas e dados do usuário v1 permanecem intactos
       sqlite.query("SELECT COUNT(*) FROM wallet_cache").use { c ->
@@ -148,7 +148,7 @@ class StartupMigrationAndCrashAuditTest {
     val vault = newTestVault()
 
     val db1 = Room.databaseBuilder(context, QrCashDatabase::class.java, dbName)
-      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3)
+      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3, QrCashDatabase.MIGRATION_3_4)
       .allowMainThreadQueries()
       .build()
 
@@ -214,7 +214,7 @@ class StartupMigrationAndCrashAuditTest {
 
     // Reabre o banco simulando fechamento completo e reabertura offline do app
     val db2 = Room.databaseBuilder(context, QrCashDatabase::class.java, dbName)
-      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3)
+      .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3, QrCashDatabase.MIGRATION_3_4)
       .allowMainThreadQueries()
       .build()
     try {

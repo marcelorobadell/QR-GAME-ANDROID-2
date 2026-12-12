@@ -18,8 +18,8 @@ import com.example.domain.model.UserLevelTier
  * Fonte única, centralizada e versionada das regras econômicas e limites operacionais
  * do QR CASH GAME na arquitetura Local-First (Seção 03).
  *
- * Preserva integralmente os parâmetros previamente aprovados pela gestão do projeto
- * sem inventar novos valores definitivos para itens ainda pendentes em docs/14.
+ * Inclui a decisão definitiva aprovada pelo proprietário para o QR Friends:
+ * indicador e indicado recebem 5 U$-D cada mediante evento remoto confirmado (sem exigir 1ª NFC-e).
  */
 object EconomyRulesConfig {
   const val RULE_VERSION = "v1.0"
@@ -29,7 +29,9 @@ object EconomyRulesConfig {
   const val QR_COIN_PER_USD_UNIT = 100_000L // 100.000 QR-COIN = 1 U$-D (confirmado)
   const val MICROS_PER_USD_UNIT = 1_000_000L
   const val QR_COIN_PER_MICRO_USD = 10L
-  const val REFERRAL_REWARD_USD_MICROS = 5_000_000L // 5 U$-D (confirmado)
+  const val REFERRAL_REFERRER_REWARD_USD_MICROS = 5_000_000L // Indicador: 5 U$-D (aprovado definitivamente)
+  const val REFERRAL_REFEREE_REWARD_USD_MICROS = 5_000_000L // Indicado: 5 U$-D (aprovado definitivamente)
+  const val REFERRAL_REWARD_USD_MICROS = REFERRAL_REFERRER_REWARD_USD_MICROS // Compatibilidade: 5 U$-D
   const val INTERNAL_GOAL_USD_MICROS = 500_000_000L // 500 U$-D (confirmado; benefício final pendente)
 
   // Recompensas fixas em QR-XP (exclusivas de progressão; jamais moeda da loja)

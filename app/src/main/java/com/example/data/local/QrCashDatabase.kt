@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     LocalReferralEventEntity::class,
     LocalNotificationEntity::class,
   ],
-  version = 3,
+  version = 4,
   exportSchema = false,
 )
 abstract class QrCashDatabase : RoomDatabase() {
@@ -289,6 +289,17 @@ abstract class QrCashDatabase : RoomDatabase() {
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_local_referral_events_acct_event ON local_referral_events(accountId, eventId)")
       }
     }
+
+    /**
+     * Migração explícita e não destrutiva da v3 para v4 (persistência transacional de rotação de chave ECDSA).
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN pendingRotationKeyAlias TEXT")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN pendingRotationPublicKeyBase64 TEXT")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN pendingRotationIdempotencyKey TEXT")
+      }
+    }
   }
 }
 
@@ -303,7 +314,11 @@ object DatabaseProvider {
         QrCashDatabase::class.java,
         "qr_cash_game_cache.db",
       )
-        .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3)
+        .addMigrations(
+          QrCashDatabase.MIGRATION_1_2,
+          QrCashDatabase.MIGRATION_2_3,
+          QrCashDatabase.MIGRATION_3_4,
+        )
         .build()
         .also { instance = it }
     }
