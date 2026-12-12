@@ -87,6 +87,7 @@ object AppRouteGatePolicy {
 fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
   val authSession by viewModel.authSession.collectAsStateWithLifecycle()
+  val isStartupHydrated by viewModel.isStartupHydrated.collectAsStateWithLifecycle()
   val hasRegisteredAccount by viewModel.hasRegisteredAccount.collectAsStateWithLifecycle()
   val ecosystem by viewModel.ecosystem.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -95,6 +96,9 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
   val lastScannedReceipt by viewModel.lastScannedReceipt.collectAsStateWithLifecycle()
   val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
   val xpMicrointeractionEvent by viewModel.xpMicrointeractionEvent.collectAsStateWithLifecycle()
+  val idCheckState by viewModel.idCheckState.collectAsStateWithLifecycle()
+  val referrerCheckState by viewModel.referrerCheckState.collectAsStateWithLifecycle()
+  val isSyncingReferrals by viewModel.isSyncingReferrals.collectAsStateWithLifecycle()
   val haptics = LocalHapticFeedback.current
   val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -152,6 +156,12 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
 
   val showPrimaryChrome = currentRoute in AppRouteGatePolicy.primaryNavRoutes && authSession.isReadyAndUnlocked
 
+  fun navigateBackSafely() {
+    if (navController.previousBackStackEntry != null) {
+      navController.popBackStack()
+    }
+  }
+
   fun navigateSingleTop(route: String) {
     if (AppRouteGatePolicy.requiresAuthentication(route) && !authSession.isReadyAndUnlocked) {
       navController.navigate("auth") { launchSingleTop = true }
@@ -205,7 +215,9 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("splash") {
                   SplashScreen(
                     reducedMotion = preferences.reducedMotion,
+                    isReady = isStartupHydrated,
                     onFinished = {
+                      if (navController.currentBackStackEntry?.destination?.route != "splash") return@SplashScreen
                       val next = when {
                         !preferences.onboardingCompleted -> "onboarding"
                         authSession.isReadyAndUnlocked -> "home"
@@ -213,6 +225,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                       }
                       navController.navigate(next) {
                         popUpTo("splash") { inclusive = true }
+                        launchSingleTop = true
                       }
                     },
                   )
@@ -222,10 +235,12 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                   OnboardingScreen(
                     reducedMotion = preferences.reducedMotion,
                     onComplete = {
+                      if (navController.currentBackStackEntry?.destination?.route != "onboarding") return@OnboardingScreen
                       viewModel.completeOnboarding()
                       val next = if (authSession.isReadyAndUnlocked) "home" else "auth"
                       navController.navigate(next) {
                         popUpTo("onboarding") { inclusive = true }
+                        launchSingleTop = true
                       }
                     },
                   )
@@ -238,12 +253,18 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     biometricAvailability = viewModel.biometricAvailability,
                     reducedMotion = preferences.reducedMotion,
                     isBusy = isBusy,
+                    idCheckState = idCheckState,
+                    referrerCheckState = referrerCheckState,
                     onLogin = viewModel::loginLocalAccount,
                     onRegister = viewModel::registerLocalAccount,
                     onUnlockWithPassword = viewModel::unlockWithPassword,
                     onBiometricSucceeded = viewModel::unlockWithBiometricsSucceeded,
                     onSignOut = viewModel::signOutSession,
                     onRequestSuggestedReferralId = viewModel::generateSuggestedReferralId,
+                    onCheckIdAvailability = viewModel::checkReferralIdAvailability,
+                    onClearIdCheckState = viewModel::clearIdCheckState,
+                    onValidateReferrerId = viewModel::validateReferrerId,
+                    onClearReferrerCheckState = viewModel::clearReferrerCheckState,
                     onRestoreBackup = viewModel::restoreEncryptedBackup,
                     onNavigateLegalOrSupport = ::navigateSingleTop,
                     onShowFeedback = viewModel::postFeedback,
@@ -307,7 +328,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("history") {
                   HistoryScreen(
                     ecosystem = ecosystem,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -318,18 +339,25 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     reducedMotion = preferences.reducedMotion,
                     hapticsEnabled = preferences.hapticsEnabled,
                     onConvert = viewModel::convertQrCoins,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
 
                 composable("friends") {
+                  LaunchedEffect(Unit) {
+                    viewModel.onEnterFriendsScreen()
+                  }
                   FriendsScreen(
                     ecosystem = ecosystem,
                     onShowFeedback = viewModel::postFeedback,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
+                    isSyncingReferrals = isSyncingReferrals,
                     onApplyReferralCode = viewModel::applyReferralCode,
+                    onSyncNow = viewModel::syncQrFriendsNow,
+                    onRegisterRemotely = viewModel::registerLegacyQrFriendsAccount,
+                    onRotateKey = viewModel::rotateQrFriendsKey,
                   )
                 }
 
@@ -337,7 +365,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                   MissionsScreen(
                     ecosystem = ecosystem,
                     onClaimMission = viewModel::claimMission,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -345,7 +373,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("levels") {
                   LevelsScreen(
                     ecosystem = ecosystem,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -353,7 +381,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("achievements") {
                   AchievementsScreen(
                     ecosystem = ecosystem,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -364,7 +392,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     reducedMotion = preferences.reducedMotion,
                     onUnlockProduct = viewModel::unlockStoreItem,
                     onEquipProduct = viewModel::equipStoreItem,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -383,7 +411,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     onRestoreBackup = viewModel::restoreEncryptedBackup,
                     onShowFeedback = viewModel::postFeedback,
                     onNavigate = ::navigateSingleTop,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -400,7 +428,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     onSetAutoLockMinutes = viewModel::setAutoLockMinutes,
                     onSetBiometricEnabled = viewModel::setBiometricEnabled,
                     onNavigate = ::navigateSingleTop,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -409,7 +437,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                   NotificationsScreen(
                     ecosystem = ecosystem,
                     onMarkAllRead = viewModel::markNotificationsRead,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -417,7 +445,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("stats") {
                   StatsScreen(
                     ecosystem = ecosystem,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -427,7 +455,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     authSession = authSession,
                     integrityVerified = ecosystem.integrityVerified,
                     onDeleteLocalAccount = viewModel::deleteLocalAccount,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -435,7 +463,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 composable("support") {
                   SupportScreen(
                     onShowFeedback = viewModel::postFeedback,
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -448,7 +476,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                       "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.\n" +
                       "• Os dados da conta ficam armazenados localmente neste aparelho; exporte backups criptografados para portabilidade.\n" +
                       "• Este texto é técnico/interno e não substitui a publicação jurídica homologada após definição do controlador.",
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
@@ -461,7 +489,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                       "• Backups portáteis são protegidos por criptografia AES-256-GCM com senha escolhida por você.\n" +
                       "• A desinstalação do app sem backup exportado acarreta perda permanente dos dados locais.\n" +
                       "• Seleção de imagens via Android Photo Picker sem permissões amplas de armazenamento; exclusão local imediata disponível em Segurança.",
-                    onBack = { navController.popBackStack() },
+                    onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }

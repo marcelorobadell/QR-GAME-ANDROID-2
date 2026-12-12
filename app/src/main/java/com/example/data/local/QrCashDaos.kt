@@ -207,6 +207,9 @@ interface LocalReferralDao {
   @Query("SELECT * FROM local_referrals WHERE guestAccountId = :guestAccountId LIMIT 1")
   suspend fun findByGuestAccountId(guestAccountId: String): LocalReferralEntity?
 
+  @Query("SELECT * FROM local_referrals WHERE ownerAccountId = :ownerAccountId AND guestReferralId = :guestReferralId LIMIT 1")
+  suspend fun findByOwnerAndGuestReferralId(ownerAccountId: String, guestReferralId: String): LocalReferralEntity?
+
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIgnore(referral: LocalReferralEntity): Long
 
@@ -218,6 +221,21 @@ interface LocalReferralDao {
 
   @Query("DELETE FROM local_referrals WHERE ownerAccountId = :accountId OR guestAccountId = :accountId")
   suspend fun deleteRelatedToAccount(accountId: String)
+}
+
+@Dao
+interface LocalReferralEventDao {
+  @Query("SELECT * FROM local_referral_events WHERE accountId = :accountId ORDER BY processedAtEpochMs DESC")
+  suspend fun listByAccount(accountId: String): List<LocalReferralEventEntity>
+
+  @Query("SELECT COUNT(*) FROM local_referral_events WHERE accountId = :accountId AND eventId = :eventId")
+  suspend fun countByAccountAndEvent(accountId: String, eventId: String): Int
+
+  @Insert(onConflict = OnConflictStrategy.IGNORE)
+  suspend fun insertIgnore(event: LocalReferralEventEntity): Long
+
+  @Query("DELETE FROM local_referral_events WHERE accountId = :accountId")
+  suspend fun deleteByAccount(accountId: String)
 }
 
 @Dao

@@ -39,8 +39,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -74,11 +77,14 @@ import kotlinx.coroutines.launch
 @Composable
 fun SplashScreen(
   reducedMotion: Boolean,
+  isReady: Boolean = true,
   onFinished: () -> Unit,
 ) {
   val colors = QrCashThemeTokens.colors
   val scaleAnim = remember { Animatable(if (reducedMotion) 1f else 0.72f) }
   val alphaAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
+  var minDelayCompleted by remember { mutableStateOf(false) }
+  var hasDispatchedFinish by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
     launch {
@@ -88,7 +94,14 @@ fun SplashScreen(
       alphaAnim.animateTo(1f, tween(650))
     }
     delay(1500)
-    onFinished()
+    minDelayCompleted = true
+  }
+
+  LaunchedEffect(minDelayCompleted, isReady) {
+    if (minDelayCompleted && isReady && !hasDispatchedFinish) {
+      hasDispatchedFinish = true
+      onFinished()
+    }
   }
 
   AtmosphericVaultBackground(reducedMotion = reducedMotion) {
@@ -105,7 +118,12 @@ fun SplashScreen(
       modifier = Modifier
         .fillMaxSize()
         .padding(32.dp)
-        .clickable { onFinished() },
+        .clickable(enabled = isReady && !hasDispatchedFinish) {
+          if (isReady && !hasDispatchedFinish) {
+            hasDispatchedFinish = true
+            onFinished()
+          }
+        },
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.Center,
     ) {

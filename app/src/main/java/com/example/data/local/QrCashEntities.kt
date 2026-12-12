@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -32,6 +33,15 @@ data class LocalAccountEntity(
   val activeEffectName: String? = null,
   val advancedAnalyticsUnlocked: Boolean = false,
   val createdAtEpochMs: Long = System.currentTimeMillis(),
+  @ColumnInfo(defaultValue = "NOT_REGISTERED")
+  val remoteRegistrationStatus: String = "NOT_REGISTERED",
+  val remoteKeyAlias: String? = null,
+  val remotePublicKeyBase64: String? = null,
+  val pendingRegIdempotencyKey: String? = null,
+  val lastReferralSyncCursor: String? = null,
+  @ColumnInfo(defaultValue = "0")
+  val lastReferralSyncEpochMs: Long = 0L,
+  val lastReferralSyncError: String? = null,
 )
 
 @Entity(tableName = "local_wallets")
@@ -216,4 +226,24 @@ data class LocalNotificationEntity(
   val timeAgoLabel: String,
   val isUnread: Boolean = true,
   val createdAtEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "local_referral_events",
+  indices = [
+    Index(value = ["accountId"], name = "idx_local_referral_events_account"),
+    Index(value = ["accountId", "eventId"], unique = true, name = "idx_local_referral_events_acct_event"),
+  ],
+)
+data class LocalReferralEventEntity(
+  @PrimaryKey val rowId: String,
+  val accountId: String,
+  val eventId: String,
+  val eventType: String,
+  val role: String,
+  val referrerId: String,
+  val refereeId: String,
+  val remoteCreatedAt: String,
+  val rewardMicros: Long,
+  val processedAtEpochMs: Long = System.currentTimeMillis(),
 )

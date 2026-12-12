@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
@@ -17,6 +17,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 data class HashedPassword(
   val saltBase64: String,
@@ -46,13 +48,18 @@ sealed class BackupDecryptResult {
 interface SecretKeyProvider {
   fun getOrCreateAesKey(alias: String): SecretKey
   fun getOrCreateHmacKey(alias: String): SecretKey
+  fun deleteKey(alias: String) = Unit
 }
 
 class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
   override fun getOrCreateAesKey(alias: String): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = ks.getKey(alias, null) as? SecretKey
+    val existing = runCatching { ks.getKey(alias, null) as? SecretKey }.getOrNull()
     if (existing != null) return existing
+
+    runCatching {
+      if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+    }
 
     val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
     val spec = KeyGenParameterSpec.Builder(
@@ -70,8 +77,12 @@ class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
 
   override fun getOrCreateHmacKey(alias: String): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = ks.getKey(alias, null) as? SecretKey
+    val existing = runCatching { ks.getKey(alias, null) as? SecretKey }.getOrNull()
     if (existing != null) return existing
+
+    runCatching {
+      if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+    }
 
     val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, ANDROID_KEYSTORE)
     val spec = KeyGenParameterSpec.Builder(
@@ -80,6 +91,13 @@ class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
     ).build()
     keyGen.init(spec)
     return keyGen.generateKey()
+  }
+
+  override fun deleteKey(alias: String) {
+    runCatching {
+      val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+      if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+    }
   }
 
   private companion object {
@@ -104,6 +122,11 @@ class InMemoryTestSecretKeyProvider : SecretKeyProvider {
     val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
     SecretKeySpec(bytes, "HmacSHA256")
   }
+
+  override fun deleteKey(alias: String) {
+    aesKeys.remove(alias)
+    hmacKeys.remove(alias)
+  }
 }
 
 /**
@@ -112,7 +135,9 @@ class InMemoryTestSecretKeyProvider : SecretKeyProvider {
  * - Assinatura de integridade de carteira (HMAC-SHA256 via Android Keystore).
  * - Proteção de campos locais via AES-256-GCM (Android Keystore).
  * - Criptografia de backup portátil via senha escolhida pelo usuário (PBKDF2 + AES-256-GCM).
+ * - Base64 via kotlin.io.encoding.Base64 para compatibilidade plena a partir do Android 7.0 (minSdk 24) e JVM.
  */
+@OptIn(ExperimentalEncodingApi::class)
 class LocalCryptoVault(
   private val keyProvider: SecretKeyProvider = AndroidKeyStoreSecretKeyProvider(),
   private val moshi: Moshi = Moshi.Builder().build(),
@@ -122,14 +147,14 @@ class LocalCryptoVault(
 
   fun hashPassword(password: String, existingSaltBase64: String? = null): HashedPassword {
     val salt = if (existingSaltBase64 != null) {
-      Base64.getDecoder().decode(existingSaltBase64)
+      Base64.Default.decode(existingSaltBase64)
     } else {
       ByteArray(16).also { secureRandom.nextBytes(it) }
     }
     val derived = derivePbkdf2(password.toCharArray(), salt, PBKDF2_ITERATIONS, 256)
     return HashedPassword(
-      saltBase64 = Base64.getEncoder().encodeToString(salt),
-      hashBase64 = Base64.getEncoder().encodeToString(derived),
+      saltBase64 = Base64.Default.encode(salt),
+      hashBase64 = Base64.Default.encode(derived),
       algorithm = PBKDF2_ALGORITHM,
       iterations = PBKDF2_ITERATIONS,
     )
@@ -142,8 +167,8 @@ class LocalCryptoVault(
     iterations: Int = PBKDF2_ITERATIONS,
   ): Boolean {
     return runCatching {
-      val salt = Base64.getDecoder().decode(expectedSaltBase64)
-      val expectedHash = Base64.getDecoder().decode(expectedHashBase64)
+      val salt = Base64.Default.decode(expectedSaltBase64)
+      val expectedHash = Base64.Default.decode(expectedHashBase64)
       val actualHash = derivePbkdf2(password.toCharArray(), salt, iterations, expectedHash.size * 8)
       MessageDigest.isEqual(expectedHash, actualHash)
     }.getOrDefault(false)
@@ -166,14 +191,21 @@ class LocalCryptoVault(
       append(ruleVersion)
     }
     return runCatching {
-      val key = keyProvider.getOrCreateHmacKey(WALLET_HMAC_ALIAS)
-      val mac = Mac.getInstance("HmacSHA256")
-      mac.init(key)
-      val sig = mac.doFinal(canonicalPayload.toByteArray(StandardCharsets.UTF_8))
-      "hmac:" + Base64.getEncoder().encodeToString(sig)
+      signWithHmac(canonicalPayload)
+    }.recoverCatching {
+      keyProvider.deleteKey(WALLET_HMAC_ALIAS)
+      signWithHmac(canonicalPayload)
     }.getOrElse {
       "sha:" + sha256Hex("local-integrity|$canonicalPayload")
     }
+  }
+
+  private fun signWithHmac(canonicalPayload: String): String {
+    val key = keyProvider.getOrCreateHmacKey(WALLET_HMAC_ALIAS)
+    val mac = Mac.getInstance("HmacSHA256")
+    mac.init(key)
+    val sig = mac.doFinal(canonicalPayload.toByteArray(StandardCharsets.UTF_8))
+    return "hmac:" + Base64.Default.encode(sig)
   }
 
   fun verifyWalletIntegrityDigest(
@@ -201,13 +233,22 @@ class LocalCryptoVault(
   }
 
   fun encryptWithKeystore(plaintext: String): String {
+    return runCatching {
+      performAesGcmEncrypt(plaintext)
+    }.recoverCatching {
+      keyProvider.deleteKey(LOCAL_VAULT_AES_ALIAS)
+      performAesGcmEncrypt(plaintext)
+    }.getOrDefault("")
+  }
+
+  private fun performAesGcmEncrypt(plaintext: String): String {
     val key = keyProvider.getOrCreateAesKey(LOCAL_VAULT_AES_ALIAS)
     val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
     cipher.init(Cipher.ENCRYPT_MODE, key)
     val iv = cipher.iv
     val encrypted = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
-    val ivB64 = Base64.getEncoder().encodeToString(iv)
-    val ctB64 = Base64.getEncoder().encodeToString(encrypted)
+    val ivB64 = Base64.Default.encode(iv)
+    val ctB64 = Base64.Default.encode(encrypted)
     return "$ivB64:$ctB64"
   }
 
@@ -215,8 +256,8 @@ class LocalCryptoVault(
     val parts = payload.split(':')
     if (parts.size != 2) return null
     return runCatching {
-      val iv = Base64.getDecoder().decode(parts[0])
-      val ciphertext = Base64.getDecoder().decode(parts[1])
+      val iv = Base64.Default.decode(parts[0])
+      val ciphertext = Base64.Default.decode(parts[1])
       val key = keyProvider.getOrCreateAesKey(LOCAL_VAULT_AES_ALIAS)
       val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
       cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
@@ -239,9 +280,9 @@ class LocalCryptoVault(
 
     val envelope = EncryptedBackupEnvelope(
       createdAtEpochMs = nowEpochMs,
-      saltBase64 = Base64.getEncoder().encodeToString(salt),
-      ivBase64 = Base64.getEncoder().encodeToString(iv),
-      ciphertextBase64 = Base64.getEncoder().encodeToString(encrypted),
+      saltBase64 = Base64.Default.encode(salt),
+      ivBase64 = Base64.Default.encode(iv),
+      ciphertextBase64 = Base64.Default.encode(encrypted),
       payloadSha256 = sha256Hex(plaintextJson),
     )
     return envelopeAdapter.toJson(envelope)
@@ -259,9 +300,9 @@ class LocalCryptoVault(
     }
 
     return runCatching {
-      val salt = Base64.getDecoder().decode(envelope.saltBase64)
-      val iv = Base64.getDecoder().decode(envelope.ivBase64)
-      val ciphertext = Base64.getDecoder().decode(envelope.ciphertextBase64)
+      val salt = Base64.Default.decode(envelope.saltBase64)
+      val iv = Base64.Default.decode(envelope.ivBase64)
+      val ciphertext = Base64.Default.decode(envelope.ciphertextBase64)
       val aesBytes = derivePbkdf2(passphrase.toCharArray(), salt, envelope.kdfIterations, 256)
       val secretKey = SecretKeySpec(aesBytes, "AES")
 
@@ -286,7 +327,7 @@ class LocalCryptoVault(
 
   fun sha256Hex(input: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(StandardCharsets.UTF_8))
-    return bytes.joinToString("") { "%02x".format(it) }
+    return bytes.joinToString("") { "%02x".format(Locale.US, it) }
   }
 
   private fun derivePbkdf2(password: CharArray, salt: ByteArray, iterations: Int, keyLengthBits: Int): ByteArray {

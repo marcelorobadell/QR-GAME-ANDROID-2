@@ -1,14 +1,17 @@
 package com.example
 
+import com.example.data.remote.DisconnectedTestTransport
+import com.example.data.remote.QrFriendsApiGateway
+import com.example.data.security.InMemoryTestEcdsaKeyProvider
+import com.example.data.security.QrFriendsCrypto
 import com.example.domain.config.EconomyRulesConfig
-import com.example.domain.referrals.PendingApprovalReferralGateway
 import com.example.domain.referrals.PublicReferralEventEntry
 import com.example.domain.referrals.PublicReferralRegistryDocument
 import com.example.domain.referrals.PublicReferralUserEntry
-import com.example.domain.referrals.ReferralGatewayResult
 import com.example.domain.referrals.ReferralIdAvailability
 import com.example.domain.referrals.ReferralIdValidationResult
 import com.example.domain.referrals.ReferralIdValidator
+import com.example.domain.referrals.RemoteRegisterOutcome
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.runBlocking
@@ -35,29 +38,49 @@ class EconomyGamificationAndFriendsTest {
   }
 
   @Test
-  fun `pending approval referral gateway blocks auto-activation without inventing fake remote sync`() = runBlocking {
-    val gateway = PendingApprovalReferralGateway()
-    val lookup = gateway.checkIdAvailability("0042")
-    assertTrue(lookup is ReferralIdAvailability.PendingExternalApproval)
+  fun `disconnected transport reports transient network error cleanly without fake sync`() = runBlocking {
+    val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val gateway = QrFriendsApiGateway(
+      crypto = crypto,
+      transport = DisconnectedTestTransport(),
+      moshi = moshi,
+    )
 
-    val reg = gateway.registerPlayerId("0042", "Rafael", "proof-hash")
-    assertTrue(reg is ReferralGatewayResult.QueuedPendingApproval)
+    val lookup = gateway.checkIdAvailability("0042")
+    assertTrue(lookup is ReferralIdAvailability.NetworkError)
+
+    val reg = gateway.registerPlayerId(
+      referralId = "0042",
+      referredBy = null,
+      keyAlias = crypto.defaultAlias("acct-1"),
+      idempotencyKey = "reg-acct-1",
+    )
+    assertTrue(reg is RemoteRegisterOutcome.TransientError)
   }
 
   @Test
-  fun `public referral registry JSON roundtrips cleanly with leading zeros intact`() {
+  fun `public referral registry JSON v2 roundtrips cleanly with leading zeros intact`() {
     val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
     val doc = PublicReferralRegistryDocument(
-      version = "1",
+      version = 2,
+      updatedAt = "2026-12-12T00:00:00Z",
       users = listOf(
-        PublicReferralUserEntry(id = "00042", publicAlias = "Rafael"),
+        PublicReferralUserEntry(
+          id = "00042",
+          publicKey = "B".repeat(87),
+          createdAt = "2026-12-12T00:00:00Z",
+          referredBy = null,
+        ),
       ),
       referrals = listOf(
         PublicReferralEventEntry(
           eventId = "evt-1",
+          type = "referral.created",
+          role = "referrer",
           referrerId = "00042",
-          referredId = "0099",
-          status = "QUALIFIED",
+          refereeId = "0099",
+          createdAt = "2026-12-12T00:01:00Z",
         ),
       ),
     )
@@ -66,6 +89,7 @@ class EconomyGamificationAndFriendsTest {
     val decoded = adapter.fromJson(json)
     assertEquals(doc, decoded)
     assertEquals("00042", decoded?.users?.first()?.id)
+    assertEquals("0099", decoded?.referrals?.first()?.refereeId)
   }
 
   @Test

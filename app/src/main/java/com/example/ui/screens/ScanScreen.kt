@@ -374,7 +374,7 @@ fun ScanScreen(
             )
             Spacer(modifier = Modifier.height(10.dp))
             Button(
-              onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+              onClick = { runCatching { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) } },
               shape = RoundedCornerShape(14.dp),
               colors = ButtonDefaults.buttonColors(containerColor = colors.electricBlue, contentColor = Color.White),
               modifier = Modifier
@@ -438,9 +438,11 @@ fun ScanScreen(
       ) {
         OutlinedButton(
           onClick = {
-            photoPickerLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            runCatching {
+              photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            }
           },
           modifier = Modifier
             .weight(1f)

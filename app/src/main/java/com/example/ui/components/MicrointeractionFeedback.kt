@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.ExactEconomyMath
 import com.example.domain.model.UserLevelTier
 import com.example.ui.theme.QrCashThemeTokens
+import java.util.Locale
 
 data class QrXpMicrointeractionEvent(
   val id: String,
@@ -126,7 +127,7 @@ fun QrXpMicrointeractionPulseBanner(
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = ev.leveledUpTo?.let { "Evolução: Nível ${String.format("%02d", it.level)} ${it.name}" }
+              text = ev.leveledUpTo?.let { "Evolução: Nível ${String.format(Locale.US, "%02d", it.level)} ${it.name}" }
                 ?: ev.sourceLabel,
               style = MaterialTheme.typography.labelSmall,
               color = colors.textSecondary,

@@ -18,7 +18,7 @@
 2. **U$-D (`usdUnitMicros: Long`, inteiro em micro-unidades: `1 U$-D = 1.000.000 micros`):**
    - Moeda virtual própria e exclusiva do jogo (lê-se **"U cifrão D"**, jamais dólar americano ou moeda fiduciária).
    - Taxa confirmada de conversão: **`100.000 QR-COIN = 1 U$-D`** (`1 QR-COIN = 10 micros de U$-D`).
-   - Indicação qualificada confirmada: **`5 U$-D`** (`5.000.000 micros`).
+   - Indicação confirmada via **QR Friends (`qr-game-api` v1.2.0)**: **`5 U$-D`** (`5.000.000 micros`) creditados exclusivamente por evento `referral.created` com `role = "referrer"` idempotente por `(accountId, event_id)` em `local_referral_events` + `local_ledger` (sem crédito duplo por escaneamento NFC-e e sem bônus não autorizado ao indicado).
    - Marco interno confirmado (`INTERNAL_GOAL_USD_MICROS`): **`500 U$-D`** (`500.000.000 micros`) mantido de forma neutra (benefício final pendente em `docs/14`).
    - **Uso Exclusivo na `QR Store` (v1.0 confirmado):** `str-2` (`1,50 U$-D`), `str-1` (`2,00 U$-D`), `str-3` (`3,00 U$-D`), `str-4` (`4,00 U$-D`), `str-5` (`5,00 U$-D`).
 

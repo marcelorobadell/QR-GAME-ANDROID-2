@@ -19,9 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     LocalStoreInventoryEntity::class,
     LocalAdRewardEntity::class,
     LocalReferralEntity::class,
+    LocalReferralEventEntity::class,
     LocalNotificationEntity::class,
   ],
-  version = 2,
+  version = 3,
   exportSchema = false,
 )
 abstract class QrCashDatabase : RoomDatabase() {
@@ -35,6 +36,7 @@ abstract class QrCashDatabase : RoomDatabase() {
   abstract fun storeInventoryDao(): LocalStoreInventoryDao
   abstract fun adRewardDao(): LocalAdRewardDao
   abstract fun referralDao(): LocalReferralDao
+  abstract fun referralEventDao(): LocalReferralEventDao
   abstract fun notificationDao(): LocalNotificationDao
 
   companion object {
@@ -252,6 +254,41 @@ abstract class QrCashDatabase : RoomDatabase() {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_local_notifications_account ON local_notifications(accountId)")
       }
     }
+
+    /**
+     * Migração explícita e não destrutiva da v2 para v3 (Integração QR Friends `qr-game-api` v1.2.0).
+     * Preserva integralmente contas, saldos, notas, inventário e preferências existentes.
+     */
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN remoteRegistrationStatus TEXT NOT NULL DEFAULT 'NOT_REGISTERED'")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN remoteKeyAlias TEXT")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN remotePublicKeyBase64 TEXT")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN pendingRegIdempotencyKey TEXT")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN lastReferralSyncCursor TEXT")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN lastReferralSyncEpochMs INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE local_accounts ADD COLUMN lastReferralSyncError TEXT")
+
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS local_referral_events (
+            rowId TEXT NOT NULL PRIMARY KEY,
+            accountId TEXT NOT NULL,
+            eventId TEXT NOT NULL,
+            eventType TEXT NOT NULL,
+            role TEXT NOT NULL,
+            referrerId TEXT NOT NULL,
+            refereeId TEXT NOT NULL,
+            remoteCreatedAt TEXT NOT NULL,
+            rewardMicros INTEGER NOT NULL,
+            processedAtEpochMs INTEGER NOT NULL
+          )
+          """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_local_referral_events_account ON local_referral_events(accountId)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_local_referral_events_acct_event ON local_referral_events(accountId, eventId)")
+      }
+    }
   }
 }
 
@@ -266,7 +303,7 @@ object DatabaseProvider {
         QrCashDatabase::class.java,
         "qr_cash_game_cache.db",
       )
-        .addMigrations(QrCashDatabase.MIGRATION_1_2)
+        .addMigrations(QrCashDatabase.MIGRATION_1_2, QrCashDatabase.MIGRATION_2_3)
         .build()
         .also { instance = it }
     }

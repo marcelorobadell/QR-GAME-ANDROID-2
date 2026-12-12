@@ -10,14 +10,50 @@ jobs:
   android-build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up JDK 17
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
           cache: 'gradle'
-      - name: Run JVM Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.EconomyMathTest" --tests "com.example.QrXpAndTechFoundationTest" --tests "com.example.NfeQrParserAndFiscalScanTest" --tests "com.example.EconomyGamificationAndFriendsTest" --tests "com.example.ExampleUnitTest"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
+
+      - name: Cache Robolectric Maven Artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
+      - name: Grant Gradle Wrapper Execute Permission
+        run: chmod +x gradlew
+
+      - name: Run Full Unit & Robolectric Test Suite
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
       - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Upload Test Report on Failure or Completion
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: ignore
+

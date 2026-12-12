@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import java.util.Locale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -125,7 +126,7 @@ fun HomeScreen(
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "Nível ${String.format("%02d", currentTier.level)} • ${currentTier.name}",
+                text = "Nível ${String.format(Locale.US, "%02d", currentTier.level)} • ${currentTier.name}",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.cyanNeon,
               )

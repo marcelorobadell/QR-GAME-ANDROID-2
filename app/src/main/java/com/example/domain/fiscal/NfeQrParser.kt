@@ -3,6 +3,7 @@ package com.example.domain.fiscal
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.security.MessageDigest
+import java.util.Locale
 
 enum class FiscalDocumentModel(val code: String, val label: String, val isEligibleForQrCash: Boolean) {
   NFCE("65", "NFC-e (Consumidor)", true),
@@ -109,7 +110,7 @@ object NfeQrParser {
         accessKeyHash = sha256(key),
         ufCode = ufCode,
         ufSigla = ufSigla,
-        yearMonthLabel = "%02d/20%s".format(mm, yy),
+        yearMonthLabel = "%02d/20%s".format(Locale.US, mm, yy),
         cnpjRaw = cnpj,
         cnpjFormatted = "${cnpj.substring(0, 2)}.${cnpj.substring(2, 5)}.${cnpj.substring(5, 8)}/${cnpj.substring(8, 12)}-${cnpj.substring(12, 14)}",
         model = model,
@@ -156,7 +157,7 @@ object NfeQrParser {
 
   fun sha256(input: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-    return bytes.joinToString("") { "%02x".format(it) }
+    return bytes.joinToString("") { "%02x".format(Locale.US, it) }
   }
 
   private fun extractSatAmountCents(payload: String): Long? {
@@ -166,7 +167,11 @@ object NfeQrParser {
       val rawAmount = parts[2].trim().replace(',', '.')
       val bd = rawAmount.toBigDecimalOrNull() ?: return null
       if (bd > BigDecimal.ZERO) {
-        return bd.multiply(BigDecimal(100)).setScale(0, RoundingMode.DOWN).longValueExact()
+        return runCatching {
+          val scaled = bd.multiply(BigDecimal(100)).setScale(0, RoundingMode.DOWN)
+          if (scaled > BigDecimal(10_000_000_000L)) return null
+          scaled.longValueExact()
+        }.getOrNull()
       }
     }
     return null

@@ -1,8 +1,12 @@
 package com.example.data.local
 
 import androidx.room.withTransaction
+import com.example.data.remote.DisconnectedTestTransport
+import com.example.data.remote.QrFriendsApiGateway
 import com.example.data.security.BackupDecryptResult
+import com.example.data.security.InMemoryTestEcdsaKeyProvider
 import com.example.data.security.LocalCryptoVault
+import com.example.data.security.QrFriendsCrypto
 import com.example.domain.ads.AdFormat
 import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.fiscal.ExternalFiscalLookupGateway
@@ -30,10 +34,18 @@ import com.example.domain.model.StoreProduct
 import com.example.domain.model.UserLevelTier
 import com.example.domain.model.UserProfile
 import com.example.domain.model.WalletSnapshot
-import com.example.domain.referrals.PendingApprovalReferralGateway
+import com.example.domain.referrals.PublicReferralEventEntry
+import com.example.domain.referrals.ReferralIdAvailability
 import com.example.domain.referrals.ReferralIdValidationResult
 import com.example.domain.referrals.ReferralIdValidator
 import com.example.domain.referrals.ReferralRegistryGateway
+import com.example.domain.referrals.ReferralValidationOutcome
+import com.example.domain.referrals.RemoteAuthVerifyOutcome
+import com.example.domain.referrals.RemoteKeyRotateOutcome
+import com.example.domain.referrals.RemoteRegisterOutcome
+import com.example.domain.referrals.RemoteRegistrationStatus
+import com.example.domain.referrals.RemoteSyncOutcome
+import com.example.domain.referrals.RemoteSyncPhase
 import com.example.ui.components.QrXpMicrointeractionEvent
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CoroutineScope
@@ -45,10 +57,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -83,6 +98,12 @@ sealed class BackupOperationOutcome {
   data class Failure(val reason: String) : BackupOperationOutcome()
 }
 
+sealed class RemoteSyncTriggerOutcome {
+  data class Synced(val newEventsCount: Int, val newReferralsRewarded: Int, val message: String) : RemoteSyncTriggerOutcome()
+  data class Pending(val message: String) : RemoteSyncTriggerOutcome()
+  data class Failed(val message: String) : RemoteSyncTriggerOutcome()
+}
+
 data class LocalEcosystemState(
   val isAuthenticated: Boolean = false,
   val integrityVerified: Boolean = true,
@@ -91,6 +112,11 @@ data class LocalEcosystemState(
   val dailyCheckInDone: Boolean = false,
   val appliedReferralCode: String? = null,
   val referralQualified: Boolean = false,
+  val remoteRegistrationStatus: RemoteRegistrationStatus = RemoteRegistrationStatus.NOT_REGISTERED,
+  val remoteSyncPhase: RemoteSyncPhase = RemoteSyncPhase.IDLE,
+  val lastReferralSyncEpochMs: Long = 0L,
+  val lastReferralSyncError: String? = null,
+  val hasLocalEcdsaKey: Boolean = false,
   val receipts: List<FiscalReceipt> = emptyList(),
   val ledger: List<LedgerEntry> = emptyList(),
   val conversions: List<ConversionRecord> = emptyList(),
@@ -135,7 +161,12 @@ data class LocalEcosystemState(
 class LocalEcosystemRepository(
   private val database: QrCashDatabase,
   private val cryptoVault: LocalCryptoVault,
-  private val referralGateway: ReferralRegistryGateway = PendingApprovalReferralGateway(),
+  private val qrFriendsCrypto: QrFriendsCrypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider()),
+  private val referralGateway: ReferralRegistryGateway = QrFriendsApiGateway(
+    crypto = qrFriendsCrypto,
+    transport = DisconnectedTestTransport(),
+    moshi = Moshi.Builder().build(),
+  ),
   private val externalFiscalGateway: ExternalFiscalLookupGateway = LocalOnlyFiscalLookupGateway(),
   private val moshi: Moshi = Moshi.Builder().build(),
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
@@ -145,6 +176,10 @@ class LocalEcosystemRepository(
   private val _lastXpEvent = MutableStateFlow<QrXpMicrointeractionEvent?>(null)
   val lastXpEvent: StateFlow<QrXpMicrointeractionEvent?> = _lastXpEvent.asStateFlow()
 
+  private val _remoteSyncPhase = MutableStateFlow(RemoteSyncPhase.IDLE)
+  val remoteSyncPhase: StateFlow<RemoteSyncPhase> = _remoteSyncPhase.asStateFlow()
+
+  private val syncMutex = Mutex()
   private val secureRandom = SecureRandom()
   private val backupSnapshotAdapter = moshi.adapter(LocalBackupSnapshot::class.java)
 
@@ -153,7 +188,9 @@ class LocalEcosystemRepository(
       if (accountId.isNullOrBlank()) {
         flowOf(LocalEcosystemState(isAuthenticated = false))
       } else {
-        observeAccountState(accountId)
+        observeAccountState(accountId).catch {
+          emit(LocalEcosystemState(isAuthenticated = false))
+        }
       }
     }
     .stateIn(
@@ -191,7 +228,7 @@ class LocalEcosystemRepository(
       GamificationBundle(missions, achievements, inventory, referrals, notifications)
     }
 
-    return combine(coreFlow, gamificationFlow) { core, gam ->
+    return combine(coreFlow, gamificationFlow, _remoteSyncPhase) { core, gam, syncPhase ->
       val acct = core.account
       val wal = core.wallet
       if (acct == null || wal == null) {
@@ -210,6 +247,10 @@ class LocalEcosystemRepository(
       val tier = EconomyRulesConfig.computeLevel(wal.qrXpBalance)
       val todayKey = currentDayKey()
       val invByProd = gam.inventory.associateBy { it.productId }
+      val regStatus = runCatching {
+        RemoteRegistrationStatus.valueOf(acct.remoteRegistrationStatus)
+      }.getOrDefault(RemoteRegistrationStatus.NOT_REGISTERED)
+      val hasKey = acct.remoteKeyAlias?.let { qrFriendsCrypto.hasKey(it) } ?: false
 
       LocalEcosystemState(
         isAuthenticated = true,
@@ -242,6 +283,11 @@ class LocalEcosystemRepository(
         dailyCheckInDone = acct.lastCheckInDayKey == todayKey,
         appliedReferralCode = acct.referredByReferralId,
         referralQualified = acct.referralQualified,
+        remoteRegistrationStatus = regStatus,
+        remoteSyncPhase = syncPhase,
+        lastReferralSyncEpochMs = acct.lastReferralSyncEpochMs,
+        lastReferralSyncError = acct.lastReferralSyncError,
+        hasLocalEcdsaKey = hasKey,
         receipts = core.receipts.map { r ->
           FiscalReceipt(
             id = r.id,
@@ -313,7 +359,11 @@ class LocalEcosystemRepository(
           }
         },
         referrals = gam.referrals.map { g ->
-          val syncTag = if (g.syncStatusName == "PENDING_EXTERNAL_REGISTRY") " • Pendente reg. externo" else " • Local"
+          val syncTag = when (g.syncStatusName) {
+            "SYNCED_REMOTE" -> " • Confirmado QR Friends"
+            "PENDING_REMOTE" -> " • Pendente QR Friends"
+            else -> " • Local"
+          }
           ReferralGuest(
             id = g.id,
             displayName = "${g.guestDisplayName} (#${g.guestReferralId})",
@@ -349,13 +399,58 @@ class LocalEcosystemRepository(
   }
 
   suspend fun generateAvailableReferralId(): String = withContext(Dispatchers.IO) {
-    repeat(32) {
+    repeat(12) { attempt ->
       val candidate = "%06d".format(Locale.US, secureRandom.nextInt(1_000_000))
-      if (database.accountDao().getByReferralId(candidate) == null) {
+      if (database.accountDao().getByReferralId(candidate) != null) return@repeat
+      if (attempt < 3) {
+        when (referralGateway.checkIdAvailability(candidate)) {
+          is ReferralIdAvailability.Available -> return@withContext candidate
+          is ReferralIdAvailability.NetworkError -> return@withContext candidate
+          else -> Unit
+        }
+      } else {
         return@withContext candidate
       }
     }
     "%08d".format(Locale.US, secureRandom.nextInt(100_000_000))
+  }
+
+  suspend fun checkRemoteIdAvailability(rawId: String): ReferralIdAvailability = withContext(Dispatchers.IO) {
+    val clean = when (val check = ReferralIdValidator.validate(rawId)) {
+      is ReferralIdValidationResult.Valid -> check.normalizedId
+      is ReferralIdValidationResult.Invalid -> return@withContext ReferralIdAvailability.InvalidFormat(check.reason)
+    }
+    if (database.accountDao().getByReferralId(clean) != null) {
+      return@withContext ReferralIdAvailability.Occupied(
+        id = clean,
+        reason = "Esta ID numérica ($clean) já está ocupada neste dispositivo.",
+        serverTimeSeconds = null,
+      )
+    }
+    referralGateway.checkIdAvailability(clean)
+  }
+
+  suspend fun validateRemoteReferrer(
+    rawReferrerId: String,
+    candidateOwnId: String?,
+  ): ReferralValidationOutcome = withContext(Dispatchers.IO) {
+    val cleanRef = when (val check = ReferralIdValidator.validate(rawReferrerId)) {
+      is ReferralIdValidationResult.Valid -> check.normalizedId
+      is ReferralIdValidationResult.Invalid -> {
+        return@withContext ReferralValidationOutcome.Rejected("INVALID_ID_FORMAT", check.reason)
+      }
+    }
+    val cleanCandidate = candidateOwnId?.let(ReferralIdValidator::normalize)
+      ?.takeIf { ReferralIdValidator.isValid(it) }
+      ?: "00000000".let { if (cleanRef == it) "00000001" else it }
+
+    if (cleanCandidate == cleanRef) {
+      return@withContext ReferralValidationOutcome.Rejected(
+        code = "SELF_REFERRAL",
+        reason = "Autoindicação bloqueada: o ID do indicador deve ser diferente da sua ID.",
+      )
+    }
+    referralGateway.validateReferral(candidateId = cleanCandidate, referredBy = cleanRef)
   }
 
   suspend fun registerAccount(
@@ -413,13 +508,30 @@ class LocalEcosystemRepository(
       return@withContext AuthActionOutcome.Failure("Esta ID numérica ($chosenReferralId) já está ocupada neste dispositivo.")
     }
 
+    // Pré-validação não mutante online quando disponível (não impede cadastro offline)
+    when (val availability = referralGateway.checkIdAvailability(chosenReferralId)) {
+      is ReferralIdAvailability.Occupied -> return@withContext AuthActionOutcome.Failure(availability.reason)
+      is ReferralIdAvailability.InvalidFormat -> return@withContext AuthActionOutcome.Failure(availability.reason)
+      else -> Unit
+    }
+    if (normalizedReferrerId != null) {
+      when (val refCheck = referralGateway.validateReferral(chosenReferralId, normalizedReferrerId)) {
+        is ReferralValidationOutcome.Rejected -> return@withContext AuthActionOutcome.Failure(refCheck.reason)
+        else -> Unit
+      }
+    }
+
     val nowMs = nowEpochMsProvider()
     val accountId = UUID.randomUUID().toString()
     val hashed = cryptoVault.hashPassword(password)
     val memberSince = "Local • ${SimpleDateFormat("MMM yyyy", Locale("pt", "BR")).format(Date(nowMs))}"
     val handle = "@$username"
 
-    val outcome = database.withTransaction {
+    val keyAlias = qrFriendsCrypto.defaultAlias(accountId)
+    val pubKeyB64 = runCatching { qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(keyAlias) }.getOrNull()
+    val idempotencyKey = "reg-$accountId"
+
+    val createdOutcome = database.withTransaction {
       val account = LocalAccountEntity(
         accountId = accountId,
         username = username,
@@ -433,6 +545,10 @@ class LocalEcosystemRepository(
         passwordIterations = hashed.iterations,
         memberSinceLabel = memberSince,
         createdAtEpochMs = nowMs,
+        remoteRegistrationStatus = RemoteRegistrationStatus.PENDING.name,
+        remoteKeyAlias = keyAlias,
+        remotePublicKeyBase64 = pubKeyB64,
+        pendingRegIdempotencyKey = idempotencyKey,
       )
       database.accountDao().insert(account)
 
@@ -459,33 +575,12 @@ class LocalEcosystemRepository(
 
       seedInitialMissionsAndAchievements(accountId)
 
-      if (normalizedReferrerId != null) {
-        val localReferrer = database.accountDao().getByReferralId(normalizedReferrerId)
-        if (localReferrer != null && localReferrer.accountId != accountId) {
-          database.referralDao().insertIgnore(
-            LocalReferralEntity(
-              id = "ref-${UUID.randomUUID().toString().take(8)}",
-              ownerAccountId = localReferrer.accountId,
-              guestAccountId = accountId,
-              guestReferralId = chosenReferralId,
-              guestDisplayName = displayName,
-              statusName = ReferralStatus.PENDING.name,
-              syncStatusName = "LOCAL_ONLY",
-              rewardMicros = 0L,
-              joinedLabel = "Aguardando 1ª NFC-e válida",
-              eventIdempotencyKey = "ref-link-${localReferrer.accountId}-$accountId",
-              createdAtEpochMs = nowMs,
-            ),
-          )
-        }
-      }
-
       database.notificationDao().insert(
         LocalNotificationEntity(
           id = "not-${UUID.randomUUID().toString().take(8)}",
           accountId = accountId,
-          title = "Conta Local Criada • ID $chosenReferralId",
-          message = "Sua carteira local está ativa. Faça backups criptografados periódicos para proteger seus dados em caso de perda ou desinstalação.",
+          title = "Conta Criada • ID $chosenReferralId",
+          message = "Sua carteira local está ativa. Exporte backups criptografados periodicamente (a chave ECDSA do aparelho não vai no backup).",
           categoryLabel = "Segurança",
           timeAgoLabel = "Agora",
           isUnread = true,
@@ -496,14 +591,21 @@ class LocalEcosystemRepository(
       AuthActionOutcome.Success(
         accountId = accountId,
         referralId = chosenReferralId,
-        message = "Conta local criada! Sua ID exclusiva é $chosenReferralId.",
+        message = "Conta criada! Sua ID exclusiva é $chosenReferralId.",
       )
     }
 
-    if (outcome is AuthActionOutcome.Success) {
-      activeAccountId.value = accountId
+    activeAccountId.value = accountId
+    val regSyncResult = attemptRemoteRegistrationAndSync(accountId)
+    val finalMsg = when (regSyncResult) {
+      is RemoteSyncTriggerOutcome.Synced ->
+        "Conta criada e ID $chosenReferralId registrada no QR Friends!"
+      is RemoteSyncTriggerOutcome.Pending ->
+        "Conta local criada (ID $chosenReferralId). Registro remoto no QR Friends salvo como pendente."
+      is RemoteSyncTriggerOutcome.Failed ->
+        "Conta local criada (ID $chosenReferralId). Aviso QR Friends: ${regSyncResult.message}"
     }
-    return@withContext outcome
+    return@withContext createdOutcome.copy(message = finalMsg)
   }
 
   suspend fun verifyLoginCredentials(rawUsername: String, password: String): AuthActionOutcome =
@@ -624,12 +726,10 @@ class LocalEcosystemRepository(
       if (newLevel.level > oldLevel.level) leveledUpTier = newLevel
 
       val updatedReceiptCount = account.receiptsValidatedCount + 1
-      val shouldQualifyReferral = !account.referredByReferralId.isNullOrBlank() && !account.referralQualified
 
       database.accountDao().update(
         account.copy(
           receiptsValidatedCount = updatedReceiptCount,
-          referralQualified = account.referralQualified || shouldQualifyReferral,
         ),
       )
 
@@ -693,11 +793,6 @@ class LocalEcosystemRepository(
         streakDays = account.dailyStreakDays,
       )
 
-      // Qualificação automática de indicação na 1ª NFC-e válida
-      if (shouldQualifyReferral) {
-        qualifyReferralLocallyIfPossible(account, nowMs)
-      }
-
       val domainReceipt = FiscalReceipt(
         id = receiptEntity.id,
         accessKey = receiptEntity.accessKey,
@@ -721,97 +816,6 @@ class LocalEcosystemRepository(
       )
     }
     return@withContext outcome
-  }
-
-  private suspend fun qualifyReferralLocallyIfPossible(guestAccount: LocalAccountEntity, nowMs: Long) {
-    val referrerCode = guestAccount.referredByReferralId ?: return
-    val referrerAccount = database.accountDao().getByReferralId(referrerCode)
-    val rewardMicros = EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS
-
-    if (referrerAccount != null && referrerAccount.accountId != guestAccount.accountId) {
-      val ownerId = referrerAccount.accountId
-      val refWallet = database.walletDao().getWallet(ownerId) ?: return
-      val existingRef = database.referralDao().findByGuestAccountId(guestAccount.accountId)
-      val idempotencyKey = "ref-qual-$ownerId-${guestAccount.accountId}"
-
-      val ledgerInserted = database.ledgerDao().insertIgnore(
-        LocalLedgerEntity(
-          id = "ldg-${UUID.randomUUID().toString().take(8)}",
-          accountId = ownerId,
-          idempotencyKey = idempotencyKey,
-          title = "Indicação Qualificada • ${guestAccount.displayName}",
-          subtitle = "ID ${guestAccount.referralId} • 1ª NFC-e válida",
-          unitName = CurrencyUnit.USD_UNIT.name,
-          directionName = LedgerDirection.CREDIT.name,
-          amountRaw = rewardMicros,
-          balanceAfterRaw = refWallet.usdUnitMicros + rewardMicros,
-          timestampLabel = "Agora",
-          ruleVersion = EconomyRulesConfig.RULE_VERSION,
-          createdAtEpochMs = nowMs,
-        ),
-      )
-
-      if (ledgerInserted > 0L) {
-        val nextUsd = refWallet.usdUnitMicros + rewardMicros
-        val nextDigest = cryptoVault.computeWalletIntegrityDigest(
-          accountId = ownerId,
-          qrCoinBalance = refWallet.qrCoinBalance,
-          usdUnitMicros = nextUsd,
-          qrXpBalance = refWallet.qrXpBalance,
-          pendingQrCoin = refWallet.pendingQrCoin,
-          ruleVersion = refWallet.ruleVersion,
-        )
-        database.walletDao().upsert(
-          refWallet.copy(
-            usdUnitMicros = nextUsd,
-            integrityDigest = nextDigest,
-            updatedAtEpochMs = nowMs,
-          ),
-        )
-        if (existingRef != null) {
-          database.referralDao().update(
-            existingRef.copy(
-              statusName = ReferralStatus.QUALIFIED.name,
-              syncStatusName = "LOCAL_ONLY",
-              rewardMicros = rewardMicros,
-              joinedLabel = "Qualificada em ${formatShortDate(nowMs)}",
-            ),
-          )
-        } else {
-          database.referralDao().insertIgnore(
-            LocalReferralEntity(
-              id = "ref-${UUID.randomUUID().toString().take(8)}",
-              ownerAccountId = ownerId,
-              guestAccountId = guestAccount.accountId,
-              guestReferralId = guestAccount.referralId,
-              guestDisplayName = guestAccount.displayName,
-              statusName = ReferralStatus.QUALIFIED.name,
-              syncStatusName = "LOCAL_ONLY",
-              rewardMicros = rewardMicros,
-              joinedLabel = "Qualificada em ${formatShortDate(nowMs)}",
-              eventIdempotencyKey = "ref-link-$ownerId-${guestAccount.accountId}",
-              createdAtEpochMs = nowMs,
-            ),
-          )
-        }
-        val qualifiedCount = database.referralDao().listByOwner(ownerId).count { it.statusName == ReferralStatus.QUALIFIED.name }
-        updateReferralAchievement(ownerId, qualifiedCount)
-      }
-    } else {
-      // Indicador externo ao dispositivo: registro remoto aguarda aprovação do broker/JSON externo
-      database.notificationDao().insert(
-        LocalNotificationEntity(
-          id = "not-${UUID.randomUUID().toString().take(8)}",
-          accountId = guestAccount.accountId,
-          title = "Indicação $referrerCode qualificada localmente",
-          message = "Sua 1ª NFC-e foi validada. O envio público ao indicador externo aguarda aprovação da arquitetura de registro de indicações.",
-          categoryLabel = "QR Friends",
-          timeAgoLabel = "Agora",
-          isUnread = true,
-          createdAtEpochMs = nowMs,
-        ),
-      )
-    }
   }
 
   suspend fun convertQrCoins(qrCoinsToConvert: Long): Boolean = withContext(Dispatchers.IO) {
@@ -1276,70 +1280,597 @@ class LocalEcosystemRepository(
     Triple(count, lastTs, txIds)
   }
 
+  /**
+   * Atualiza o indicador pré-registro para contas ainda NÃO registradas na API qr-game-api
+   * (contas legadas v0.9.x ou pendentes de envio). Contas já registradas não permitem alteração tardia.
+   */
   suspend fun linkReferralCode(rawReferralId: String): ReferralLinkOutcome = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value
-      ?: return@withContext ReferralLinkOutcome.Rejected("Autentique sua conta local antes de vincular uma indicação.")
+      ?: return@withContext ReferralLinkOutcome.Rejected("Autentique sua conta antes de vincular uma indicação.")
 
     val normalized = when (val check = ReferralIdValidator.validate(rawReferralId)) {
       is ReferralIdValidationResult.Valid -> check.normalizedId
       is ReferralIdValidationResult.Invalid -> return@withContext ReferralLinkOutcome.Rejected(check.reason)
     }
 
-    val nowMs = nowEpochMsProvider()
-    database.withTransaction {
-      val account = database.accountDao().getById(accountId)
-        ?: return@withTransaction ReferralLinkOutcome.Rejected("Conta local não encontrada.")
-      if (normalized == account.referralId) {
-        return@withTransaction ReferralLinkOutcome.Rejected(
-          "Autoindicação bloqueada: você não pode vincular a própria ID (${account.referralId}).",
-        )
-      }
-      if (!account.referredByReferralId.isNullOrBlank()) {
-        return@withTransaction ReferralLinkOutcome.Rejected(
-          "Esta conta já possui a ID ${account.referredByReferralId} vinculada.",
-        )
-      }
+    val account = database.accountDao().getById(accountId)
+      ?: return@withContext ReferralLinkOutcome.Rejected("Conta local não encontrada.")
 
-      val localReferrer = database.accountDao().getByReferralId(normalized)
-      val shouldQualifyNow = account.receiptsValidatedCount > 0 && !account.referralQualified
-
-      database.accountDao().update(
-        account.copy(
-          referredByReferralId = normalized,
-          referralQualified = account.referralQualified || shouldQualifyNow,
-        ),
+    if (account.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name) {
+      return@withContext ReferralLinkOutcome.Rejected(
+        "Pelo contrato da API QR Friends v1.2.0, o indicador é definido apenas no momento do registro global.",
       )
+    }
+    if (normalized == account.referralId) {
+      return@withContext ReferralLinkOutcome.Rejected(
+        "Autoindicação bloqueada: você não pode vincular a própria ID (${account.referralId}).",
+      )
+    }
+    if (!account.referredByReferralId.isNullOrBlank()) {
+      return@withContext ReferralLinkOutcome.Rejected(
+        "Esta conta já possui a ID ${account.referredByReferralId} vinculada.",
+      )
+    }
 
-      if (localReferrer != null && localReferrer.accountId != account.accountId) {
-        database.referralDao().insertIgnore(
-          LocalReferralEntity(
-            id = "ref-${UUID.randomUUID().toString().take(8)}",
-            ownerAccountId = localReferrer.accountId,
-            guestAccountId = account.accountId,
-            guestReferralId = account.referralId,
-            guestDisplayName = account.displayName,
-            statusName = if (shouldQualifyNow) ReferralStatus.QUALIFIED.name else ReferralStatus.PENDING.name,
-            syncStatusName = "LOCAL_ONLY",
-            rewardMicros = 0L,
-            joinedLabel = "Vinculada em ${formatShortDate(nowMs)}",
-            eventIdempotencyKey = "ref-link-${localReferrer.accountId}-${account.accountId}",
-            createdAtEpochMs = nowMs,
-          ),
+    when (val remoteCheck = referralGateway.validateReferral(account.referralId, normalized)) {
+      is ReferralValidationOutcome.Rejected -> {
+        return@withContext ReferralLinkOutcome.Rejected(remoteCheck.reason)
+      }
+      else -> Unit
+    }
+
+    database.withTransaction {
+      val current = database.accountDao().getById(accountId) ?: return@withTransaction
+      database.accountDao().update(current.copy(referredByReferralId = normalized, lastReferralSyncError = null))
+    }
+    ReferralLinkOutcome.Accepted(
+      normalizedId = normalized,
+      externalStatusNote = "Indicador #$normalized salvo. Clique em \"Registrar no QR Friends\" para concluir o envio.",
+    )
+  }
+
+  /**
+   * Registra uma conta legada (NOT_REGISTERED) ou reenvia uma conta pendente (PENDING) na API qr-game-api.
+   */
+  suspend fun registerActiveAccountRemotely(optionalReferrerIdRaw: String? = null): RemoteSyncTriggerOutcome =
+    withContext(Dispatchers.IO) {
+      val accountId = activeAccountId.value
+        ?: return@withContext RemoteSyncTriggerOutcome.Failed("Nenhuma conta autenticada.")
+      val account = database.accountDao().getById(accountId)
+        ?: return@withContext RemoteSyncTriggerOutcome.Failed("Conta local não encontrada.")
+
+      if (account.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name) {
+        return@withContext syncReferrals(force = true)
+      }
+      if (account.remoteRegistrationStatus == RemoteRegistrationStatus.KEY_LOST.name) {
+        return@withContext RemoteSyncTriggerOutcome.Failed(
+          "Chave ECDSA do aparelho original ausente (conta restaurada de backup).",
         )
-        if (shouldQualifyNow) {
-          qualifyReferralLocallyIfPossible(account.copy(referredByReferralId = normalized), nowMs)
+      }
+
+      val cleanOptionalReferrer = optionalReferrerIdRaw?.let(ReferralIdValidator::normalize)?.takeIf { it.isNotBlank() }
+      if (cleanOptionalReferrer != null) {
+        if (!ReferralIdValidator.isValid(cleanOptionalReferrer)) {
+          return@withContext RemoteSyncTriggerOutcome.Failed("ID do indicador inválida (use 4 a 8 dígitos).")
+        }
+        if (cleanOptionalReferrer == account.referralId) {
+          return@withContext RemoteSyncTriggerOutcome.Failed("Autoindicação bloqueada.")
         }
       }
 
-      // Consulta/registro externo via contrato (nesta etapa retorna PendingExternalApproval)
-      referralGateway.checkIdAvailability(normalized)
-      val extMsg = if (localReferrer != null) {
-        "ID $normalized vinculada localmente! ${if (shouldQualifyNow) "+5 U\$-D creditados ao indicador." else "Qualifica após a 1ª NFC-e válida."}"
-      } else {
-        "ID $normalized registrada localmente. A validação externa global aguarda aprovação da arquitetura de registro de indicações."
+      val keyAlias = account.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(accountId)
+      val pubKeyB64 = runCatching { qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(keyAlias) }.getOrNull()
+      val idempotencyKey = account.pendingRegIdempotencyKey ?: "reg-$accountId"
+      val effectiveReferrer = account.referredByReferralId ?: cleanOptionalReferrer
+
+      database.withTransaction {
+        val current = database.accountDao().getById(accountId) ?: return@withTransaction
+        database.accountDao().update(
+          current.copy(
+            referredByReferralId = effectiveReferrer,
+            remoteRegistrationStatus = RemoteRegistrationStatus.PENDING.name,
+            remoteKeyAlias = keyAlias,
+            remotePublicKeyBase64 = pubKeyB64,
+            pendingRegIdempotencyKey = idempotencyKey,
+            lastReferralSyncError = null,
+          ),
+        )
       }
-      ReferralLinkOutcome.Accepted(normalized, extMsg)
+
+      attemptRemoteRegistrationAndSync(accountId)
     }
+
+  suspend fun syncReferrals(force: Boolean = false): RemoteSyncTriggerOutcome = withContext(Dispatchers.IO) {
+    val accountId = activeAccountId.value
+      ?: return@withContext RemoteSyncTriggerOutcome.Failed("Nenhuma conta autenticada.")
+    val account = database.accountDao().getById(accountId)
+      ?: return@withContext RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+
+    val status = runCatching {
+      RemoteRegistrationStatus.valueOf(account.remoteRegistrationStatus)
+    }.getOrDefault(RemoteRegistrationStatus.NOT_REGISTERED)
+
+    if (!force && status == RemoteRegistrationStatus.REGISTERED) {
+      val elapsed = nowEpochMsProvider() - account.lastReferralSyncEpochMs
+      if (elapsed in 0 until MIN_SYNC_THROTTLE_MS) {
+        return@withContext RemoteSyncTriggerOutcome.Synced(0, 0, "Sincronização recente.")
+      }
+    }
+
+    when (status) {
+      RemoteRegistrationStatus.NOT_REGISTERED -> RemoteSyncTriggerOutcome.Pending(
+        "Conta local legada ainda não registrada no QR Friends.",
+      )
+      RemoteRegistrationStatus.CONFLICT_LEGACY -> RemoteSyncTriggerOutcome.Failed(
+        account.lastReferralSyncError ?: "ID ${account.referralId} já ocupada por outro aparelho no registro global.",
+      )
+      RemoteRegistrationStatus.KEY_LOST -> RemoteSyncTriggerOutcome.Failed(
+        "Chave ECDSA deste aparelho ausente após restauração/reinstalação.",
+      )
+      RemoteRegistrationStatus.PENDING,
+      RemoteRegistrationStatus.REGISTERED -> attemptRemoteRegistrationAndSync(accountId)
+    }
+  }
+
+  suspend fun syncOnConnectivityRestoredIfPending(): RemoteSyncTriggerOutcome? = withContext(Dispatchers.IO) {
+    val accountId = activeAccountId.value ?: return@withContext null
+    val account = database.accountDao().getById(accountId) ?: return@withContext null
+    val status = runCatching {
+      RemoteRegistrationStatus.valueOf(account.remoteRegistrationStatus)
+    }.getOrDefault(RemoteRegistrationStatus.NOT_REGISTERED)
+    if (status == RemoteRegistrationStatus.PENDING ||
+      (status == RemoteRegistrationStatus.REGISTERED && !account.lastReferralSyncError.isNullOrBlank())
+    ) {
+      syncReferrals(force = true)
+    } else {
+      null
+    }
+  }
+
+  suspend fun rotateRemoteKey(): RemoteSyncTriggerOutcome = withContext(Dispatchers.IO) {
+    val accountId = activeAccountId.value
+      ?: return@withContext RemoteSyncTriggerOutcome.Failed("Nenhuma conta autenticada.")
+    syncMutex.withLock {
+      val account = database.accountDao().getById(accountId)
+        ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+      if (account.remoteRegistrationStatus != RemoteRegistrationStatus.REGISTERED.name) {
+        return@withLock RemoteSyncTriggerOutcome.Failed("Registre sua ID no QR Friends antes de rotacionar a chave.")
+      }
+      val currentAlias = account.remoteKeyAlias
+      if (currentAlias.isNullOrBlank() || !qrFriendsCrypto.hasKey(currentAlias)) {
+        return@withLock RemoteSyncTriggerOutcome.Failed("Chave atual não encontrada no Android Keystore.")
+      }
+
+      val nowMs = nowEpochMsProvider()
+      val nextAlias = "qr_friends_ecdsa_v1_${accountId}_rot_$nowMs"
+      val newPubB64 = runCatching {
+        qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(nextAlias)
+      }.getOrElse {
+        return@withLock RemoteSyncTriggerOutcome.Failed("Falha ao gerar nova chave ECDSA no Android Keystore.")
+      }
+
+      _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
+      val rotateOutcome = referralGateway.rotateKey(
+        referralId = account.referralId,
+        currentKeyAlias = currentAlias,
+        newPublicKeyBase64Url = newPubB64,
+        idempotencyKey = "rot-$accountId-$nowMs",
+      )
+
+      when (rotateOutcome) {
+        is RemoteKeyRotateOutcome.Rotated -> {
+          database.withTransaction {
+            val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+            database.accountDao().update(
+              latest.copy(
+                remoteKeyAlias = nextAlias,
+                remotePublicKeyBase64 = newPubB64,
+                lastReferralSyncError = null,
+              ),
+            )
+            database.notificationDao().insert(
+              LocalNotificationEntity(
+                id = "not-${UUID.randomUUID().toString().take(8)}",
+                accountId = accountId,
+                title = "Chave QR Friends Rotacionada",
+                message = "Nova chave ECDSA P-256 ativada no Android Keystore para a ID ${account.referralId}.",
+                categoryLabel = "Segurança",
+                timeAgoLabel = "Agora",
+                isUnread = true,
+                createdAtEpochMs = nowMs,
+              ),
+            )
+          }
+          // Mantinha a chave antiga até confirmação no banco; só remove após persistir a nova
+          qrFriendsCrypto.deleteKey(currentAlias)
+          _remoteSyncPhase.value = RemoteSyncPhase.SYNCED
+          RemoteSyncTriggerOutcome.Synced(0, 0, "Chave criptográfica rotacionada com segurança.")
+        }
+        is RemoteKeyRotateOutcome.AuthRejected -> {
+          qrFriendsCrypto.deleteKey(nextAlias)
+          _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+          RemoteSyncTriggerOutcome.Failed(rotateOutcome.message)
+        }
+        is RemoteKeyRotateOutcome.TransientError -> {
+          qrFriendsCrypto.deleteKey(nextAlias)
+          _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+          RemoteSyncTriggerOutcome.Failed(rotateOutcome.message)
+        }
+      }
+    }
+  }
+
+  private suspend fun attemptRemoteRegistrationAndSync(accountId: String): RemoteSyncTriggerOutcome =
+    syncMutex.withLock {
+      var account = database.accountDao().getById(accountId)
+        ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+
+      if (account.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING.name) {
+        _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
+        val keyAlias = account.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(accountId)
+        val pubB64 = account.remotePublicKeyBase64
+          ?: runCatching { qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(keyAlias) }.getOrNull()
+        val idempotencyKey = account.pendingRegIdempotencyKey ?: "reg-$accountId"
+
+        if (pubB64 == null) {
+          _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+          return@withLock RemoteSyncTriggerOutcome.Failed("Falha ao acessar chave ECDSA P-256 local.")
+        }
+
+        val regRes = referralGateway.registerPlayerId(
+          referralId = account.referralId,
+          referredBy = account.referredByReferralId,
+          keyAlias = keyAlias,
+          idempotencyKey = idempotencyKey,
+        )
+
+        when (regRes) {
+          is RemoteRegisterOutcome.Confirmed -> {
+            val nowMs = nowEpochMsProvider()
+            database.withTransaction {
+              val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              database.accountDao().update(
+                latest.copy(
+                  remoteRegistrationStatus = RemoteRegistrationStatus.REGISTERED.name,
+                  remoteKeyAlias = keyAlias,
+                  remotePublicKeyBase64 = pubB64,
+                  pendingRegIdempotencyKey = null,
+                  lastReferralSyncError = null,
+                  referralQualified = latest.referralQualified || (regRes.referralEvent != null),
+                ),
+              )
+              if (regRes.referralEvent != null) {
+                applyReferralEventInsideTransaction(
+                  accountId = accountId,
+                  event = regRes.referralEvent.copy(role = "referee"),
+                  nowMs = nowMs,
+                )
+              }
+            }
+            account = database.accountDao().getById(accountId) ?: account
+          }
+
+          is RemoteRegisterOutcome.ConflictAlreadyRegistered -> {
+            // Verifica se a própria chave local já possui esta ID (ex.: timeout pós-commit antes de salvar local)
+            val verify = referralGateway.verifyAuth(account.referralId, keyAlias)
+            if (verify is RemoteAuthVerifyOutcome.Verified) {
+              database.withTransaction {
+                val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+                database.accountDao().update(
+                  latest.copy(
+                    remoteRegistrationStatus = RemoteRegistrationStatus.REGISTERED.name,
+                    remoteKeyAlias = keyAlias,
+                    remotePublicKeyBase64 = pubB64,
+                    pendingRegIdempotencyKey = null,
+                    referredByReferralId = verify.referredBy ?: latest.referredByReferralId,
+                    lastReferralSyncError = null,
+                  ),
+                )
+              }
+              account = database.accountDao().getById(accountId) ?: account
+            } else {
+              val conflictMsg = "A ID ${account.referralId} já pertence a outro aparelho no QR Friends. Seus dados locais foram preservados."
+              database.withTransaction {
+                val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+                database.accountDao().update(
+                  latest.copy(
+                    remoteRegistrationStatus = RemoteRegistrationStatus.CONFLICT_LEGACY.name,
+                    pendingRegIdempotencyKey = null,
+                    lastReferralSyncError = conflictMsg,
+                  ),
+                )
+              }
+              _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+              return@withLock RemoteSyncTriggerOutcome.Failed(conflictMsg)
+            }
+          }
+
+          is RemoteRegisterOutcome.ReferrerNotFound -> {
+            val errMsg = "Indicador #${account.referredByReferralId} não encontrado no QR Friends."
+            database.withTransaction {
+              val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              database.accountDao().update(latest.copy(lastReferralSyncError = errMsg))
+            }
+            _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+            return@withLock RemoteSyncTriggerOutcome.Failed(errMsg)
+          }
+
+          is RemoteRegisterOutcome.Rejected -> {
+            database.withTransaction {
+              val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              database.accountDao().update(latest.copy(lastReferralSyncError = regRes.message))
+            }
+            _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+            return@withLock RemoteSyncTriggerOutcome.Failed(regRes.message)
+          }
+
+          is RemoteRegisterOutcome.TransientError -> {
+            database.withTransaction {
+              val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              database.accountDao().update(
+                latest.copy(
+                  remoteRegistrationStatus = RemoteRegistrationStatus.PENDING.name,
+                  remoteKeyAlias = keyAlias,
+                  remotePublicKeyBase64 = pubB64,
+                  pendingRegIdempotencyKey = idempotencyKey,
+                  lastReferralSyncError = regRes.message,
+                ),
+              )
+            }
+            _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+            return@withLock RemoteSyncTriggerOutcome.Pending(regRes.message)
+          }
+        }
+      }
+
+      if (account.remoteRegistrationStatus != RemoteRegistrationStatus.REGISTERED.name) {
+        _remoteSyncPhase.value = RemoteSyncPhase.IDLE
+        return@withLock RemoteSyncTriggerOutcome.Pending("Registro remoto pendente.")
+      }
+
+      val keyAlias = account.remoteKeyAlias
+      if (keyAlias.isNullOrBlank() || !qrFriendsCrypto.hasKey(keyAlias)) {
+        val msg = "Chave ECDSA do aparelho ausente no Android Keystore."
+        database.withTransaction {
+          val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+          database.accountDao().update(
+            latest.copy(
+              remoteRegistrationStatus = RemoteRegistrationStatus.KEY_LOST.name,
+              lastReferralSyncError = msg,
+            ),
+          )
+        }
+        _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+        return@withLock RemoteSyncTriggerOutcome.Failed(msg)
+      }
+
+      _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
+      var currentSince: String? = account.lastReferralSyncCursor
+      var totalNewEvents = 0
+      var totalNewRewards = 0
+      var pageCounter = 0
+
+      while (pageCounter < MAX_SYNC_PAGES) {
+        pageCounter++
+        val pageRes = referralGateway.syncReferralsPage(
+          referralId = account.referralId,
+          keyAlias = keyAlias,
+          since = currentSince,
+          limit = 100,
+        )
+
+        when (pageRes) {
+          is RemoteSyncOutcome.Success -> {
+            val nowMs = nowEpochMsProvider()
+            var newInPage = 0
+            var rewardedInPage = 0
+            database.withTransaction {
+              pageRes.events.forEach { ev ->
+                val result = applyReferralEventInsideTransaction(accountId, ev, nowMs)
+                if (result.inserted) newInPage++
+                if (result.rewarded) rewardedInPage++
+              }
+              val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              database.accountDao().update(
+                latest.copy(
+                  lastReferralSyncCursor = pageRes.cursor ?: latest.lastReferralSyncCursor,
+                  lastReferralSyncEpochMs = nowMs,
+                  lastReferralSyncError = null,
+                ),
+              )
+            }
+            totalNewEvents += newInPage
+            totalNewRewards += rewardedInPage
+
+            val nextCursor = pageRes.cursor
+            if (!pageRes.hasMore || nextCursor.isNullOrBlank()) {
+              break
+            }
+            // Proteção contra loop infinito quando há empate de timestamp e cursor não avança
+            if (nextCursor == currentSince && newInPage == 0) {
+              break
+            }
+            currentSince = nextCursor
+          }
+
+          is RemoteSyncOutcome.AuthError -> {
+            database.withTransaction {
+              val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              database.accountDao().update(latest.copy(lastReferralSyncError = pageRes.message))
+            }
+            _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+            return@withLock RemoteSyncTriggerOutcome.Failed(pageRes.message)
+          }
+
+          is RemoteSyncOutcome.TransientError -> {
+            database.withTransaction {
+              val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+              database.accountDao().update(latest.copy(lastReferralSyncError = pageRes.message))
+            }
+            _remoteSyncPhase.value = RemoteSyncPhase.ERROR
+            return@withLock RemoteSyncTriggerOutcome.Failed(pageRes.message)
+          }
+        }
+      }
+
+      _remoteSyncPhase.value = RemoteSyncPhase.SYNCED
+      val summary = when {
+        totalNewRewards > 0 ->
+          "$totalNewRewards nova(s) indicação(ões) confirmada(s)! +${ExactEconomyMath.formatUsdUnit(totalNewRewards * EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS)} creditado(s)."
+        totalNewEvents > 0 ->
+          "Sincronização QR Friends concluída ($totalNewEvents evento(s) atualizado(s))."
+        else ->
+          "QR Friends sincronizado e atualizado."
+      }
+      RemoteSyncTriggerOutcome.Synced(totalNewEvents, totalNewRewards, summary)
+    }
+
+  private data class EventApplyResult(val inserted: Boolean, val rewarded: Boolean)
+
+  private suspend fun applyReferralEventInsideTransaction(
+    accountId: String,
+    event: PublicReferralEventEntry,
+    nowMs: Long,
+  ): EventApplyResult {
+    val account = database.accountDao().getById(accountId) ?: return EventApplyResult(false, false)
+    val effectiveRole = when (event.role?.lowercase(Locale.US)) {
+      "referrer" -> "referrer"
+      "referee" -> "referee"
+      else -> if (event.referrerId == account.referralId) "referrer" else "referee"
+    }
+
+    val rewardMicros = if (event.type == "referral.created" && effectiveRole == "referrer") {
+      EconomyRulesConfig.REFERRAL_REWARD_USD_MICROS
+    } else {
+      0L
+    }
+
+    val insertedRow = database.referralEventDao().insertIgnore(
+      LocalReferralEventEntity(
+        rowId = "$accountId:${event.eventId}",
+        accountId = accountId,
+        eventId = event.eventId,
+        eventType = event.type,
+        role = effectiveRole,
+        referrerId = event.referrerId,
+        refereeId = event.refereeId,
+        remoteCreatedAt = event.createdAt,
+        rewardMicros = rewardMicros,
+        processedAtEpochMs = nowMs,
+      ),
+    )
+    if (insertedRow <= 0L) {
+      return EventApplyResult(inserted = false, rewarded = false)
+    }
+
+    if (event.type == "referral.created" && effectiveRole == "referrer") {
+      val wallet = database.walletDao().getWallet(accountId) ?: return EventApplyResult(true, false)
+      val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
+      val nextUsd = wallet.usdUnitMicros + rewardMicros
+
+      val ledgerInserted = database.ledgerDao().insertIgnore(
+        LocalLedgerEntity(
+          id = "ldg-${UUID.randomUUID().toString().take(8)}",
+          accountId = accountId,
+          idempotencyKey = idempotencyKey,
+          title = "QR Friends • Indicação #${event.refereeId}",
+          subtitle = "Evento confirmado na API QR Friends",
+          unitName = CurrencyUnit.USD_UNIT.name,
+          directionName = LedgerDirection.CREDIT.name,
+          amountRaw = rewardMicros,
+          balanceAfterRaw = nextUsd,
+          timestampLabel = "Agora",
+          ruleVersion = wallet.ruleVersion,
+          createdAtEpochMs = nowMs,
+        ),
+      )
+
+      if (ledgerInserted > 0L) {
+        val nextDigest = cryptoVault.computeWalletIntegrityDigest(
+          accountId = accountId,
+          qrCoinBalance = wallet.qrCoinBalance,
+          usdUnitMicros = nextUsd,
+          qrXpBalance = wallet.qrXpBalance,
+          pendingQrCoin = wallet.pendingQrCoin,
+          ruleVersion = wallet.ruleVersion,
+        )
+        database.walletDao().upsert(
+          wallet.copy(
+            usdUnitMicros = nextUsd,
+            integrityDigest = nextDigest,
+            updatedAtEpochMs = nowMs,
+          ),
+        )
+      }
+
+      val existingGuest = database.referralDao().findByOwnerAndGuestReferralId(accountId, event.refereeId)
+      if (existingGuest != null) {
+        database.referralDao().update(
+          existingGuest.copy(
+            statusName = ReferralStatus.QUALIFIED.name,
+            syncStatusName = "SYNCED_REMOTE",
+            rewardMicros = rewardMicros,
+            joinedLabel = "Confirmado em ${formatShortDate(nowMs)}",
+          ),
+        )
+      } else {
+        database.referralDao().insertIgnore(
+          LocalReferralEntity(
+            id = "ref-${UUID.randomUUID().toString().take(8)}",
+            ownerAccountId = accountId,
+            guestAccountId = "remote-${event.refereeId}",
+            guestReferralId = event.refereeId,
+            guestDisplayName = "Jogador",
+            statusName = ReferralStatus.QUALIFIED.name,
+            syncStatusName = "SYNCED_REMOTE",
+            rewardMicros = rewardMicros,
+            joinedLabel = "Confirmado em ${formatShortDate(nowMs)}",
+            eventIdempotencyKey = idempotencyKey,
+            createdAtEpochMs = nowMs,
+          ),
+        )
+      }
+
+      val qualifiedCount = database.referralDao().listByOwner(accountId)
+        .count { it.statusName == ReferralStatus.QUALIFIED.name }
+      updateReferralAchievement(accountId, qualifiedCount)
+
+      database.notificationDao().insert(
+        LocalNotificationEntity(
+          id = "not-${UUID.randomUUID().toString().take(8)}",
+          accountId = accountId,
+          title = "Indicação Confirmada • #${event.refereeId}",
+          message = "+${ExactEconomyMath.formatUsdUnit(rewardMicros)} creditado(s) via sincronização QR Friends.",
+          categoryLabel = "QR Friends",
+          timeAgoLabel = "Agora",
+          isUnread = true,
+          createdAtEpochMs = nowMs,
+        ),
+      )
+      return EventApplyResult(inserted = true, rewarded = ledgerInserted > 0L)
+    }
+
+    if (event.type == "referral.created" && effectiveRole == "referee") {
+      database.accountDao().update(
+        account.copy(
+          referredByReferralId = account.referredByReferralId ?: event.referrerId,
+          referralQualified = true,
+        ),
+      )
+      database.notificationDao().insert(
+        LocalNotificationEntity(
+          id = "not-${UUID.randomUUID().toString().take(8)}",
+          accountId = accountId,
+          title = "Vínculo QR Friends Confirmado",
+          message = "Sua participação como indicado por #${event.referrerId} foi confirmada no registro global.",
+          categoryLabel = "QR Friends",
+          timeAgoLabel = "Agora",
+          isUnread = true,
+          createdAtEpochMs = nowMs,
+        ),
+      )
+    }
+    return EventApplyResult(inserted = true, rewarded = false)
   }
 
   suspend fun markAllNotificationsRead() = withContext(Dispatchers.IO) {
@@ -1399,6 +1930,28 @@ class LocalEcosystemRepository(
         // Limpa registros anteriores dessa accountId antes de restaurar integralmente
         clearAccountTables(acctDto.accountId)
 
+        val expectedAlias = qrFriendsCrypto.defaultAlias(acctDto.accountId)
+        val localPubOnDevice = qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias)
+        val restoredRemoteStatus: String
+        val restoredKeyAlias: String?
+        val restoredSyncError: String?
+
+        if (acctDto.wasRemotelyRegistered) {
+          if (localPubOnDevice != null && localPubOnDevice == acctDto.remotePublicKeyBase64) {
+            restoredRemoteStatus = RemoteRegistrationStatus.REGISTERED.name
+            restoredKeyAlias = expectedAlias
+            restoredSyncError = null
+          } else {
+            restoredRemoteStatus = RemoteRegistrationStatus.KEY_LOST.name
+            restoredKeyAlias = null
+            restoredSyncError = "Chave ECDSA do aparelho original não é exportada no backup portátil."
+          }
+        } else {
+          restoredRemoteStatus = RemoteRegistrationStatus.NOT_REGISTERED.name
+          restoredKeyAlias = null
+          restoredSyncError = null
+        }
+
         database.accountDao().upsert(
           LocalAccountEntity(
             accountId = acctDto.accountId,
@@ -1421,6 +1974,10 @@ class LocalEcosystemRepository(
             activeEffectName = acctDto.activeEffectName,
             advancedAnalyticsUnlocked = acctDto.advancedAnalyticsUnlocked,
             createdAtEpochMs = acctDto.createdAtEpochMs,
+            remoteRegistrationStatus = restoredRemoteStatus,
+            remoteKeyAlias = restoredKeyAlias,
+            remotePublicKeyBase64 = acctDto.remotePublicKeyBase64,
+            lastReferralSyncError = restoredSyncError,
           ),
         )
 
@@ -1604,10 +2161,15 @@ class LocalEcosystemRepository(
 
   suspend fun deleteActiveAccountLocally(): Boolean = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value ?: return@withContext false
+    val keyAlias = database.accountDao().getById(accountId)?.remoteKeyAlias
     database.withTransaction {
       clearAccountTables(accountId)
       database.accountDao().deleteById(accountId)
     }
+    if (!keyAlias.isNullOrBlank()) {
+      qrFriendsCrypto.deleteKey(keyAlias)
+    }
+    qrFriendsCrypto.deleteKey(qrFriendsCrypto.defaultAlias(accountId))
     activeAccountId.value = null
     true
   }
@@ -1622,6 +2184,7 @@ class LocalEcosystemRepository(
     database.storeInventoryDao().deleteByAccount(accountId)
     database.adRewardDao().deleteByAccount(accountId)
     database.referralDao().deleteRelatedToAccount(accountId)
+    database.referralEventDao().deleteByAccount(accountId)
     database.notificationDao().deleteByAccount(accountId)
   }
 
@@ -1651,6 +2214,8 @@ class LocalEcosystemRepository(
         activeEffectName = acct.activeEffectName,
         advancedAnalyticsUnlocked = acct.advancedAnalyticsUnlocked,
         createdAtEpochMs = acct.createdAtEpochMs,
+        wasRemotelyRegistered = acct.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name,
+        remotePublicKeyBase64 = acct.remotePublicKeyBase64,
       ),
       wallet = BackupWalletDto(
         qrCoinBalance = wal.qrCoinBalance,
@@ -1889,4 +2454,9 @@ class LocalEcosystemRepository(
     val referrals: List<LocalReferralEntity>,
     val notifications: List<LocalNotificationEntity>,
   )
+
+  private companion object {
+    const val MIN_SYNC_THROTTLE_MS = 10_000L
+    const val MAX_SYNC_PAGES = 50
+  }
 }

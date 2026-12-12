@@ -172,7 +172,12 @@ fun ProfileScreen(
   LaunchedEffect(pendingBackupEnvelopeJson) {
     if (!pendingBackupEnvelopeJson.isNullOrBlank()) {
       val fileName = "qrcash_backup_${ecosystem.profile.referralCode}.json"
-      createBackupLauncher.launch(fileName)
+      runCatching {
+        createBackupLauncher.launch(fileName)
+      }.onFailure {
+        onShowFeedback("Nenhum gerenciador de arquivos disponível neste dispositivo para salvar o backup.")
+        onClearPendingBackup()
+      }
     }
   }
 
@@ -336,7 +341,13 @@ fun ProfileScreen(
             }
 
             OutlinedButton(
-              onClick = { openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+              onClick = {
+                runCatching {
+                  openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                }.onFailure {
+                  onShowFeedback("Nenhum gerenciador de arquivos disponível neste dispositivo para selecionar o backup.")
+                }
+              },
               enabled = !isBusy,
               modifier = Modifier
                 .weight(1f)
@@ -495,7 +506,7 @@ fun ProfileScreen(
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Exportar Backup Criptografado", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
             Text(
-              text = "Defina uma senha forte (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres) para proteger seu arquivo AES-256-GCM. Guarde essa senha com segurança.",
+              text = "Defina uma senha forte (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres) para proteger seu arquivo AES-256-GCM. Guarde essa senha com segurança. A chave ECDSA do QR Friends permanece vinculada somente a este aparelho.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )

@@ -1,15 +1,15 @@
 # 04 — Mapeamento Funcional Completo (Local-First)
 
-> **Transparência de Estado (`0.9.0-local-first`):** Todas as funcionalidades principais operam localmente no dispositivo por meio do `LocalEcosystemRepository`, `QrCashDatabase` (Room v2), `LocalAuthStore` e `LocalCryptoVault`, protegidas por autenticação local obrigatória (`AuthGateScreen`). Não há simulação falsa de backend ou SEFAZ: recursos que dependem de serviços externos ainda não aprovados ou sem SDK Maven exibem seu estado local de forma explícita.
+> **Transparência de Estado (`0.9.2-qr-friends`):** Todas as funcionalidades principais operam localmente no dispositivo por meio do `LocalEcosystemRepository`, `QrCashDatabase` (Room **v3**), `LocalAuthStore` e `LocalCryptoVault`, protegidas por autenticação local obrigatória (`AuthGateScreen`), enquanto o sistema **QR Friends** comunica-se exclusivamente com `qr-game-api` v1.2.0 via `QrFriendsApiGateway` + ECDSA P-256. Não há simulação falsa de SEFAZ: recursos que dependem de serviços externos sem SDK Maven exibem seu estado local de forma explícita.
 
 ## Fluxo Inicial e Portão de Autenticação (3 Destinos)
 - **Splash (`splash`):** Animação de entrada com `QrCoin3D`, redirecionando para `onboarding`, `auth` ou `home` conforme `onboardingCompleted` e `authSession.isReadyAndUnlocked`.
 - **Tour Inicial (`onboarding` — 3 páginas):** Textos e composição visual aprovados nos Blocos 01/03 e **Anotação 007** (`"U$-D: a cada 100 mil QR-COINS acumulados, você poderá convertê-los em 1 U$-D. Sua meta inicial é alcançar 500 U$-D."`).
 - **Portão Local (`auth` — `AuthGateScreen`):**
-  - Criação de conta local com nome, usuário, senha (`PBKDF2WithHmacSHA256`, mín. `8` caracteres), escolha ou geração da **ID numérica de 4 a 8 dígitos** (preservando zeros à esquerda) e ID opcional de indicador.
+  - Criação de conta local com nome, usuário, senha (`PBKDF2WithHmacSHA256`, mín. `8` caracteres), escolha ou geração da **ID numérica de 4 a 8 dígitos** (preservando zeros à esquerda), botões **Verificar ID** (`/v1/users/check`) e **Validar** indicador (`/v1/referrals/validate`), com envio atômico via `/v1/users/register` ou fila `PENDING` offline.
   - Login com usuário e senha locais, controle de tentativas falhas (`5` tentativas -> bloqueio de `60s`).
   - Tela de sessão bloqueada (`Locked Session`) com senha local e botão opcional de **Biometria** (`BiometricPrompt`).
-  - Restauração direta de **Backup Criptografado** via SAF na tela inicial de acesso e aviso transparente de risco de perda de dados ao desinstalar sem backup.
+  - Restauração direta de **Backup Criptografado** via SAF na tela inicial de acesso e aviso transparente de risco de perda de dados ao desinstalar sem backup (incluindo detecção `KEY_LOST` para chaves ECDSA de dispositivo).
 
 ## Navegação Principal (5 Destinos — Protegidos por `AppRouteGatePolicy`)
 1. **Início (`home`):** Destaque da moeda `QR-COIN`, saldo animado, check-in diário (`+120 QR-XP` com unicidade por dia no Room), progresso para `500 U$-D`, campanhas locais, atividades recentes e atalhos inteligentes.
@@ -19,12 +19,12 @@
 5. **Carteira (`wallet`):** Saldos locais (`U$-D`, `QR-COIN`, `QR-XP`), selo `wallet_integrity_badge` refletindo a assinatura **HMAC-SHA256**, botão `Regra v1.0`, card `Marco Interno da Carteira` (`500 U$-D` neutro), atalho para `QR Store` e extrato auditável filtrado por unidade. Sem PIX ou saques.
 
 ## Navegação Secundária (15 Rotas)
-- **Perfil (`profile`):** Dados da conta (`@handle`, `ID` numérica de 4–8 dígitos), selo de integridade HMAC, edição local de perfil, ações **Exportar Backup** (gera envelope AES-256-GCM e grava via `CreateDocument`), **Restaurar** (`OpenDocument`), **Bloquear** sessão e **Sair**.
+- **Perfil (`profile`):** Dados da conta (`@handle`, `ID` numérica de 4–8 dígitos), selo de integridade HMAC, edição local de perfil, ações **Exportar Backup** (gera envelope AES-256-GCM sem chave privada ECDSA e grava via `CreateDocument`), **Restaurar** (`OpenDocument`), **Bloquear** sessão e **Sair**.
 - **Configurações (`settings`):** Tema (`Escuro`, `Claro`, `Sistema`), chips de **Bloqueio Automático** (`Desativado`, `1 min`, `5 min`, `15 min`), switch de **Biometria Opcional**, redução de movimento, vibração e efeitos sonoros.
-- **Notificações (`notifications`):** Alertas locais gerados por compras, conversões, loja e conta, com marcação de leitura no Room.
+- **Notificações (`notifications`):** Alertas locais gerados por compras, conversões, indicações QR Friends, loja e conta, com marcação de leitura no Room.
 - **Histórico Fiscal (`history`):** Linha do tempo das notas registradas no Room com pesquisa e filtros por status.
 - **Conversão (`exchange`):** Simulador e conversor atômico `QR-COIN -> U$-D` (`100.000 : 1`, `RoundingMode.DOWN`) com animação progressiva.
-- **Indicações (`friends`):** Exibição da ID numérica (preservando zeros à esquerda), QR Code em Canvas, cópia de link, formulário de vínculo (4–8 dígitos, bloqueando autoindicação e re-vínculo) e status honesto sobre validação externa pendente de aprovação.
+- **Indicações (`friends`):** Exibição da ID numérica (preservando zeros à esquerda), QR Code em Canvas, cópia de link, card de status remoto QR Friends (`NOT_REGISTERED`, `PENDING`, `REGISTERED`, `CONFLICT_LEGACY`, `KEY_LOST`), ações **Registrar no QR Friends**, **Sincronizar Agora** (`/v1/referrals/sync`), **Rotacionar Chave** (`/v1/auth/rotate-key`) e vínculo pré-registro.
 - **Missões (`missions`):** Progresso reativo persistido no Room e resgate idempotente de `QR-XP`.
 - **Níveis (`levels`):** Trilha `01 Bronze` a `10 Supreme` com cálculo em `EconomyRulesConfig`.
 - **Conquistas (`achievements`):** Galeria em 9 categorias atualizada reativamente a cada operação no Room.

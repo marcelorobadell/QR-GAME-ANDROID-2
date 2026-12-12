@@ -27,22 +27,32 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -70,6 +80,8 @@ import com.example.domain.model.AchievementState
 import com.example.domain.model.ExactEconomyMath
 import com.example.domain.model.MissionCategory
 import com.example.domain.model.ReferralStatus
+import com.example.domain.referrals.RemoteRegistrationStatus
+import com.example.domain.referrals.RemoteSyncPhase
 import com.example.ui.components.AnimatedLongCounter
 import com.example.ui.components.GlassVaultSurface
 import com.example.ui.components.QrCodeMatrixArt
@@ -129,7 +141,7 @@ fun ActivitiesScreen(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "NÍVEL ${String.format("%02d", currentTier.level)} • ${currentTier.name.uppercase()}",
+                text = "NÍVEL ${String.format(Locale.US, "%02d", currentTier.level)} • ${currentTier.name.uppercase()}",
                 style = MaterialTheme.typography.titleLarge,
                 color = Color(currentTier.primaryHex),
               )
@@ -199,7 +211,7 @@ fun ActivitiesScreen(
             )
             ActivityPortalTile(
               title = "QR Friends",
-              subtitle = "5 U\$-D por qualificado",
+              subtitle = "5 U\$-D por indicação",
               icon = Icons.Filled.GroupAdd,
               accent = colors.emeraldCredit,
               modifier = Modifier.weight(1f),
@@ -446,7 +458,7 @@ fun LevelsScreen(
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "${String.format("%02d", tier.level)} • ${tier.name}",
+            text = "${String.format(Locale.US, "%02d", tier.level)} • ${tier.name}",
             style = MaterialTheme.typography.titleMedium,
             color = if (unlocked) accent else colors.textSecondary,
           )
@@ -576,7 +588,11 @@ fun FriendsScreen(
   onShowFeedback: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
+  isSyncingReferrals: Boolean = false,
   onApplyReferralCode: (String) -> Unit = {},
+  onSyncNow: () -> Unit = {},
+  onRegisterRemotely: (String?) -> Unit = {},
+  onRotateKey: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
   val clipboard = LocalClipboardManager.current
@@ -586,11 +602,29 @@ fun FriendsScreen(
   val inviteLink = "https://qrcashgame.app/convite/${ecosystem.profile.referralCode}"
   var referralInput by remember { mutableStateOf("") }
 
+  val isBusySync = isSyncingReferrals || ecosystem.remoteSyncPhase == RemoteSyncPhase.SYNCING
+  val isKeyLost = ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.KEY_LOST ||
+    (ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED && !ecosystem.hasLocalEcdsaKey)
+  val remoteAccent = when {
+    isKeyLost || ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.CONFLICT_LEGACY -> colors.dangerCoral
+    ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED -> colors.emeraldCredit
+    ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING -> colors.goldPrimary
+    else -> colors.cyanNeon
+  }
+  val lastSyncFormatted = remember(ecosystem.lastReferralSyncEpochMs) {
+    if (ecosystem.lastReferralSyncEpochMs > 0L) {
+      SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR")).format(Date(ecosystem.lastReferralSyncEpochMs))
+    } else {
+      "Ainda não sincronizado"
+    }
+  }
+
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
       .padding(contentPadding)
-      .widthIn(max = 760.dp),
+      .widthIn(max = 760.dp)
+      .testTag("friends_list"),
     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 40.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
@@ -609,10 +643,10 @@ fun FriendsScreen(
           modifier = Modifier.fillMaxWidth(),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Text("5 U\$-D por indicação qualificada", style = MaterialTheme.typography.titleLarge, color = colors.emeraldCredit)
+          Text("5 U\$-D por indicação confirmada", style = MaterialTheme.typography.titleLarge, color = colors.emeraldCredit)
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "ID numérica exclusiva (4 a 8 dígitos). Qualifica após conta verificada localmente e 1ª NFC-e válida, sem recrutamento multinível.",
+            text = "Sua ID numérica (4 a 8 dígitos) é autenticada no registro global QR Friends com assinatura ECDSA P-256. Quando um amigo se cadastra com sua ID e você sincroniza, +5 U\$-D são creditados localmente.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -641,10 +675,125 @@ fun FriendsScreen(
       }
     }
 
+    // Remote Status, Auth & Sync Card
+    item {
+      GlassVaultSurface(accentColor = remoteAccent) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(
+              imageVector = when {
+                isKeyLost || ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.CONFLICT_LEGACY -> Icons.Filled.WarningAmber
+                ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED -> Icons.Filled.CloudDone
+                else -> Icons.Filled.CloudOff
+              },
+              contentDescription = null,
+              tint = remoteAccent,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column {
+              Text(
+                text = if (isKeyLost) RemoteRegistrationStatus.KEY_LOST.label else ecosystem.remoteRegistrationStatus.label,
+                style = MaterialTheme.typography.titleMedium,
+                color = remoteAccent,
+                modifier = Modifier.testTag("friends_remote_status"),
+              )
+              Text(
+                text = "Última sincronização: $lastSyncFormatted",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+              )
+            }
+          }
+        }
+
+        if (!ecosystem.lastReferralSyncError.isNullOrBlank()) {
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = ecosystem.lastReferralSyncError,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.goldPrimary,
+            modifier = Modifier.testTag("friends_sync_error"),
+          )
+        }
+
+        if (isKeyLost) {
+          Spacer(modifier = Modifier.height(10.dp))
+          Text(
+            text = "Conta restaurada sem a chave ECDSA privada do aparelho original (protegida no Android Keystore). Saldos, notas e histórico locais foram preservados, mas a sincronização remota com esta ID exige o aparelho original.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.dangerCoral,
+            modifier = Modifier.testTag("friends_key_lost_banner"),
+          )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.NOT_REGISTERED ||
+            ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING
+          ) {
+            Button(
+              onClick = {
+                onRegisterRemotely(referralInput.ifBlank { null })
+              },
+              enabled = !isBusySync,
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("friends_register_remote_btn"),
+            ) {
+              if (isBusySync) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                Spacer(modifier = Modifier.width(6.dp))
+              }
+              Text("Registrar no QR Friends")
+            }
+          }
+
+          if (ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED && !isKeyLost) {
+            Button(
+              onClick = onSyncNow,
+              enabled = !isBusySync,
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("friends_sync_now_btn"),
+            ) {
+              if (isBusySync) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+              } else {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+              }
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Sincronizar Agora")
+            }
+
+            OutlinedButton(
+              onClick = onRotateKey,
+              enabled = !isBusySync,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("friends_rotate_key_btn"),
+            ) {
+              Icon(Icons.Filled.Key, contentDescription = "Rotacionar chave ECDSA", modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Rotacionar Chave")
+            }
+          }
+        }
+      }
+    }
+
     item {
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         GlassVaultSurface(modifier = Modifier.weight(1f), accentColor = colors.emeraldCredit) {
-          Text("QUALIFICADOS", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+          Text("CONFIRMADAS", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
           Text("$qualifiedCount", style = MaterialTheme.typography.headlineMedium, color = colors.emeraldCredit)
         }
         GlassVaultSurface(modifier = Modifier.weight(1f), accentColor = colors.goldPrimary) {
@@ -663,20 +812,29 @@ fun FriendsScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Filled.Shield, contentDescription = null, tint = colors.cyberPurple)
           Spacer(modifier = Modifier.width(8.dp))
-          Text("Proteção & Registro de Indicações", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Text("Vínculo de Indicação & Proteção", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-          text = "Autoindicação e duplicidades são bloqueadas localmente. A validação pública global de indicações entre dispositivos diferentes aguarda aprovação da arquitetura externa.",
+          text = "Autoindicação, duplicidades e eventos já processados são bloqueados tanto na API QR Friends quanto no ledger local (idempotência por event_id).",
           style = MaterialTheme.typography.bodyMedium,
           color = colors.textSecondary,
         )
         Spacer(modifier = Modifier.height(12.dp))
         if (!ecosystem.appliedReferralCode.isNullOrBlank()) {
           Text(
-            text = "ID do indicador vinculada: ${ecosystem.appliedReferralCode} (${if (ecosystem.referralQualified) "Qualificada" else "Aguardando 1ª NFC-e"})",
+            text = "ID do indicador vinculada: #${ecosystem.appliedReferralCode} (${if (ecosystem.referralQualified) "Confirmada no QR Friends" else "Pendente de confirmação remota"})",
             style = MaterialTheme.typography.labelLarge,
             color = colors.emeraldCredit,
+          )
+        } else if (ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED ||
+          ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.CONFLICT_LEGACY ||
+          isKeyLost
+        ) {
+          Text(
+            text = "Nenhuma ID de indicador informada no registro. Pelo protocolo QR Friends v1.2.0, o indicador é definido apenas no momento do cadastro inicial.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
           )
         } else {
           OutlinedTextField(
@@ -695,13 +853,13 @@ fun FriendsScreen(
           Spacer(modifier = Modifier.height(10.dp))
           Button(
             onClick = { onApplyReferralCode(referralInput) },
-            enabled = referralInput.length >= EconomyRulesConfig.REFERRAL_ID_MIN_LENGTH,
+            enabled = !isBusySync && referralInput.length >= EconomyRulesConfig.REFERRAL_ID_MIN_LENGTH,
             modifier = Modifier
               .fillMaxWidth()
               .minimumInteractiveComponentSize()
               .testTag("friends_apply_code_btn"),
           ) {
-            Text("Vincular ID de Indicação")
+            Text("Salvar Indicador Pré-Registro")
           }
         }
       }

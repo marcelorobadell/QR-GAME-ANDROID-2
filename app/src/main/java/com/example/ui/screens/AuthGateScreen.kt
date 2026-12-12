@@ -70,6 +70,8 @@ import com.example.data.preferences.LocalAuthSession
 import com.example.data.security.BiometricAvailability
 import com.example.data.security.BiometricUnlockHelper
 import com.example.domain.config.EconomyRulesConfig
+import com.example.ui.IdCheckUiState
+import com.example.ui.ReferrerCheckUiState
 import com.example.ui.components.GlassVaultSurface
 import com.example.ui.components.QrCoin3D
 import com.example.ui.theme.QrCashThemeTokens
@@ -81,12 +83,18 @@ fun AuthGateScreen(
   biometricAvailability: BiometricAvailability,
   reducedMotion: Boolean,
   isBusy: Boolean,
+  idCheckState: IdCheckUiState = IdCheckUiState.Idle,
+  referrerCheckState: ReferrerCheckUiState = ReferrerCheckUiState.Idle,
   onLogin: (username: String, password: String) -> Unit,
   onRegister: (username: String, displayName: String, password: String, referralId: String?, referredById: String?) -> Unit,
   onUnlockWithPassword: (password: String) -> Unit,
   onBiometricSucceeded: () -> Unit,
   onSignOut: () -> Unit,
   onRequestSuggestedReferralId: ((String) -> Unit) -> Unit,
+  onCheckIdAvailability: (String) -> Unit = {},
+  onClearIdCheckState: () -> Unit = {},
+  onValidateReferrerId: (referrerId: String, ownId: String?) -> Unit = { _, _ -> },
+  onClearReferrerCheckState: () -> Unit = {},
   onRestoreBackup: (envelopeJson: String, passphrase: String) -> Unit,
   onNavigateLegalOrSupport: (String) -> Unit,
   onShowFeedback: (String) -> Unit,
@@ -316,7 +324,11 @@ fun AuthGateScreen(
               OutlinedTextField(
                 value = chosenReferralId,
                 onValueChange = { next ->
-                  chosenReferralId = next.filter(Char::isDigit).take(EconomyRulesConfig.REFERRAL_ID_MAX_LENGTH)
+                  val digits = next.filter(Char::isDigit).take(EconomyRulesConfig.REFERRAL_ID_MAX_LENGTH)
+                  if (digits != chosenReferralId) {
+                    chosenReferralId = digits
+                    onClearIdCheckState()
+                  }
                 },
                 label = { Text("Sua ID numérica (${EconomyRulesConfig.REFERRAL_ID_MIN_LENGTH}–${EconomyRulesConfig.REFERRAL_ID_MAX_LENGTH} dígitos)") },
                 placeholder = { Text("Ex.: 012345") },
@@ -326,10 +338,13 @@ fun AuthGateScreen(
                   .weight(1f)
                   .testTag("auth_referral_id_input"),
               )
-              Spacer(modifier = Modifier.width(8.dp))
+              Spacer(modifier = Modifier.width(6.dp))
               IconButton(
                 onClick = {
-                  onRequestSuggestedReferralId { suggested -> chosenReferralId = suggested }
+                  onRequestSuggestedReferralId { suggested ->
+                    chosenReferralId = suggested
+                    onClearIdCheckState()
+                  }
                 },
                 modifier = Modifier
                   .minimumInteractiveComponentSize()
@@ -339,20 +354,105 @@ fun AuthGateScreen(
               }
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              OutlinedButton(
+                onClick = { onCheckIdAvailability(chosenReferralId) },
+                enabled = !isBusy && idCheckState !is IdCheckUiState.Checking && chosenReferralId.isNotBlank(),
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("auth_check_id_btn"),
+              ) {
+                if (idCheckState is IdCheckUiState.Checking) {
+                  CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                  Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text("Verificar ID")
+              }
+              Spacer(modifier = Modifier.width(8.dp))
+              val idStatusText = when (idCheckState) {
+                IdCheckUiState.Idle -> "Valide antes de criar a conta"
+                IdCheckUiState.Checking -> "Consultando registro global..."
+                is IdCheckUiState.Available -> idCheckState.note
+                is IdCheckUiState.Occupied -> idCheckState.reason
+                is IdCheckUiState.Invalid -> idCheckState.reason
+                is IdCheckUiState.NetworkError -> idCheckState.reason
+              }
+              val idStatusColor = when (idCheckState) {
+                is IdCheckUiState.Available -> colors.emeraldCredit
+                is IdCheckUiState.Occupied, is IdCheckUiState.Invalid -> colors.dangerCoral
+                is IdCheckUiState.NetworkError -> colors.goldPrimary
+                else -> colors.textSecondary
+              }
+              Text(
+                text = idStatusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = idStatusColor,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("auth_id_check_status"),
+              )
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-              value = referredById,
-              onValueChange = { next ->
-                referredById = next.filter(Char::isDigit).take(EconomyRulesConfig.REFERRAL_ID_MAX_LENGTH)
-              },
-              label = { Text("ID do indicador (opcional, 4–8 dígitos)") },
-              placeholder = { Text("Ex.: 0042") },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("auth_referrer_input"),
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              OutlinedTextField(
+                value = referredById,
+                onValueChange = { next ->
+                  val digits = next.filter(Char::isDigit).take(EconomyRulesConfig.REFERRAL_ID_MAX_LENGTH)
+                  if (digits != referredById) {
+                    referredById = digits
+                    onClearReferrerCheckState()
+                  }
+                },
+                label = { Text("ID do indicador (opcional, 4–8 dígitos)") },
+                placeholder = { Text("Ex.: 0042") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("auth_referrer_input"),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              OutlinedButton(
+                onClick = { onValidateReferrerId(referredById, chosenReferralId.ifBlank { null }) },
+                enabled = !isBusy && referrerCheckState !is ReferrerCheckUiState.Checking && referredById.isNotBlank(),
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("auth_validate_referrer_btn"),
+              ) {
+                if (referrerCheckState is ReferrerCheckUiState.Checking) {
+                  CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                  Text("Validar")
+                }
+              }
+            }
+            if (referrerCheckState !is ReferrerCheckUiState.Idle) {
+              Spacer(modifier = Modifier.height(4.dp))
+              val (refText, refColor) = when (referrerCheckState) {
+                ReferrerCheckUiState.Idle -> "" to colors.textSecondary
+                ReferrerCheckUiState.Checking -> "Validando indicador no QR Friends..." to colors.textSecondary
+                is ReferrerCheckUiState.Valid -> "Indicador #${referrerCheckState.referrerId} válido no QR Friends." to colors.emeraldCredit
+                is ReferrerCheckUiState.InvalidOrMissing -> referrerCheckState.reason to colors.dangerCoral
+                is ReferrerCheckUiState.NetworkError -> "Sem conexão para validar agora; o envio será tentado no registro." to colors.goldPrimary
+              }
+              Text(
+                text = refText,
+                style = MaterialTheme.typography.bodySmall,
+                color = refColor,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("auth_referrer_check_status"),
+              )
+            }
           }
 
           Spacer(modifier = Modifier.height(14.dp))
@@ -389,7 +489,7 @@ fun AuthGateScreen(
               )
               Spacer(modifier = Modifier.width(8.dp))
               Text(
-                text = if (isRegisterMode) "Criar Conta Local" else "Entrar na Conta Local",
+                text = if (isRegisterMode) "Criar Conta" else "Entrar na Conta Local",
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -397,7 +497,13 @@ fun AuthGateScreen(
 
           Spacer(modifier = Modifier.height(10.dp))
           OutlinedButton(
-            onClick = { backupPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            onClick = {
+              runCatching {
+                backupPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+              }.onFailure {
+                onShowFeedback("Nenhum gerenciador de arquivos disponível neste dispositivo para selecionar o backup.")
+              }
+            },
             enabled = !isBusy,
             modifier = Modifier
               .fillMaxWidth()
@@ -411,7 +517,7 @@ fun AuthGateScreen(
         }
       }
 
-      // Honest Local-First persistence & data-loss warning
+      // Honest Local-First persistence & QR Friends registry disclosure
       Surface(
         shape = RoundedCornerShape(18.dp),
         color = colors.goldPrimary.copy(alpha = 0.10f),
@@ -425,7 +531,7 @@ fun AuthGateScreen(
           Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = colors.goldPrimary, modifier = Modifier.size(20.dp))
           Spacer(modifier = Modifier.width(10.dp))
           Text(
-            text = "Armazenamento 100% Local: sua conta, senha (PBKDF2), carteira e notas fiscais ficam apenas neste aparelho. Se desinstalar o app ou perder o dispositivo sem exportar um Backup Criptografado no Perfil, não há recuperação remota.",
+            text = "Arquitetura Local-First + QR Friends: usuário, senha (PBKDF2), carteira, notas fiscais e saldos ficam apenas neste aparelho (exporte Backup Criptografado no Perfil). Somente sua ID numérica, chave pública ECDSA e indicação opcional são enviadas ao registro global QR Friends.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
           )

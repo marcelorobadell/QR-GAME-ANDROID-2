@@ -2,20 +2,25 @@ package com.example.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.config.EconomyRulesConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.localAuthDataStore: DataStore<Preferences> by preferencesDataStore(
   name = "qr_cash_local_auth_prefs",
+  corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
 data class LocalAuthSession(
@@ -52,17 +57,25 @@ class LocalAuthStore(
     val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
   }
 
-  val sessionFlow: Flow<LocalAuthSession> = context.localAuthDataStore.data.map { prefs ->
-    LocalAuthSession(
-      activeAccountId = prefs[Keys.ACTIVE_ACCOUNT_ID],
-      isSessionUnlocked = prefs[Keys.IS_UNLOCKED] ?: false,
-      lastActiveEpochMs = prefs[Keys.LAST_ACTIVE_EPOCH_MS] ?: 0L,
-      failedAttempts = prefs[Keys.FAILED_ATTEMPTS] ?: 0,
-      lockoutUntilEpochMs = prefs[Keys.LOCKOUT_UNTIL_EPOCH_MS] ?: 0L,
-      autoLockMinutes = prefs[Keys.AUTO_LOCK_MINUTES] ?: 5,
-      biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
-    )
-  }
+  val sessionFlow: Flow<LocalAuthSession> = context.localAuthDataStore.data
+    .catch { exception ->
+      if (exception is IOException) {
+        emit(emptyPreferences())
+      } else {
+        throw exception
+      }
+    }
+    .map { prefs ->
+      LocalAuthSession(
+        activeAccountId = prefs[Keys.ACTIVE_ACCOUNT_ID],
+        isSessionUnlocked = prefs[Keys.IS_UNLOCKED] ?: false,
+        lastActiveEpochMs = prefs[Keys.LAST_ACTIVE_EPOCH_MS] ?: 0L,
+        failedAttempts = prefs[Keys.FAILED_ATTEMPTS] ?: 0,
+        lockoutUntilEpochMs = prefs[Keys.LOCKOUT_UNTIL_EPOCH_MS] ?: 0L,
+        autoLockMinutes = prefs[Keys.AUTO_LOCK_MINUTES] ?: 5,
+        biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+      )
+    }
 
   suspend fun currentSession(): LocalAuthSession = sessionFlow.first()
 

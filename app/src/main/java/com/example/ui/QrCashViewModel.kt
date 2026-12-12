@@ -8,6 +8,7 @@ import com.example.data.local.BackupOperationOutcome
 import com.example.data.local.FiscalScanOutcome
 import com.example.data.local.LocalEcosystemState
 import com.example.data.local.ReferralLinkOutcome
+import com.example.data.local.RemoteSyncTriggerOutcome
 import com.example.data.local.StorePurchaseOutcome
 import com.example.data.preferences.LocalAuthSession
 import com.example.data.preferences.UserPreferences
@@ -20,7 +21,11 @@ import com.example.domain.ads.AdRewardOutcome
 import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.FiscalReceipt
 import com.example.domain.model.ThemeMode
+import com.example.domain.referrals.ReferralIdAvailability
+import com.example.domain.referrals.ReferralValidationOutcome
+import com.example.domain.referrals.RemoteSyncPhase
 import com.example.ui.components.QrXpMicrointeractionEvent
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,8 +33,26 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+sealed class IdCheckUiState {
+  data object Idle : IdCheckUiState()
+  data object Checking : IdCheckUiState()
+  data class Available(val id: String, val note: String) : IdCheckUiState()
+  data class Occupied(val reason: String) : IdCheckUiState()
+  data class Invalid(val reason: String) : IdCheckUiState()
+  data class NetworkError(val reason: String) : IdCheckUiState()
+}
+
+sealed class ReferrerCheckUiState {
+  data object Idle : ReferrerCheckUiState()
+  data object Checking : ReferrerCheckUiState()
+  data class Valid(val referrerId: String) : ReferrerCheckUiState()
+  data class InvalidOrMissing(val reason: String) : ReferrerCheckUiState()
+  data class NetworkError(val reason: String) : ReferrerCheckUiState()
+}
 
 class QrCashViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -38,12 +61,28 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   private val localAuthStore = container.localAuthStore
   private val repository = container.ecosystemRepository
   private val adMobCoordinator = container.adMobCoordinator
+  private val connectivityObserver = container.connectivityObserver
 
   private var cooldownTickerJob: Job? = null
 
+  private val viewModelErrorHandler = CoroutineExceptionHandler { _, throwable ->
+    _isBusy.value = false
+    val msg = throwable.localizedMessage?.takeIf { it.isNotBlank() }
+    _feedbackMessage.value = if (msg != null) {
+      "Falha ao processar operação local: $msg"
+    } else {
+      "Ocorreu uma falha inesperada ao acessar os dados locais."
+    }
+  }
+
+  private fun launchSafe(block: suspend () -> Unit): Job =
+    viewModelScope.launch(viewModelErrorHandler) {
+      block()
+    }
+
   val preferences: StateFlow<UserPreferences> = preferencesStore.preferencesFlow.stateIn(
     scope = viewModelScope,
-    started = SharingStarted.WhileSubscribed(5_000),
+    started = SharingStarted.Eagerly,
     initialValue = UserPreferences(),
   )
 
@@ -56,6 +95,9 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   val ecosystem: StateFlow<LocalEcosystemState> = repository.state
   val xpMicrointeractionEvent: StateFlow<QrXpMicrointeractionEvent?> = repository.lastXpEvent
   val adMobState: StateFlow<AdMobModuleState> = adMobCoordinator.state
+
+  private val _isStartupHydrated = MutableStateFlow(false)
+  val isStartupHydrated: StateFlow<Boolean> = _isStartupHydrated.asStateFlow()
 
   private val _hasRegisteredAccount = MutableStateFlow(false)
   val hasRegisteredAccount: StateFlow<Boolean> = _hasRegisteredAccount.asStateFlow()
@@ -72,14 +114,39 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   private val _pendingBackupEnvelopeJson = MutableStateFlow<String?>(null)
   val pendingBackupEnvelopeJson: StateFlow<String?> = _pendingBackupEnvelopeJson.asStateFlow()
 
+  private val _idCheckState = MutableStateFlow<IdCheckUiState>(IdCheckUiState.Idle)
+  val idCheckState: StateFlow<IdCheckUiState> = _idCheckState.asStateFlow()
+
+  private val _referrerCheckState = MutableStateFlow<ReferrerCheckUiState>(ReferrerCheckUiState.Idle)
+  val referrerCheckState: StateFlow<ReferrerCheckUiState> = _referrerCheckState.asStateFlow()
+
+  private val _isSyncingReferrals = MutableStateFlow(false)
+  val isSyncingReferrals: StateFlow<Boolean> = _isSyncingReferrals.asStateFlow()
+
   val biometricAvailability: BiometricAvailability
     get() = BiometricUnlockHelper.checkAvailability(getApplication())
 
   init {
-    viewModelScope.launch {
-      _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
+    launchSafe {
+      runCatching {
+        preferencesStore.preferencesFlow.first()
+        localAuthStore.checkAndApplyAutoLock()
+        val initialSession = localAuthStore.sessionFlow.first()
+        val initialActiveId = initialSession.activeAccountId
+        if (!initialActiveId.isNullOrBlank()) {
+          val acct = repository.getAccountSummary(initialActiveId)
+          if (acct == null) {
+            localAuthStore.signOut()
+            repository.setActiveAccountId(null)
+          } else {
+            repository.setActiveAccountId(initialActiveId)
+          }
+        }
+        _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
+      }
+      _isStartupHydrated.value = true
     }
-    viewModelScope.launch {
+    launchSafe {
       authSession.collectLatest { session ->
         val activeId = session.activeAccountId
         if (!activeId.isNullOrBlank()) {
@@ -98,37 +165,159 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
         _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
       }
     }
-    viewModelScope.launch {
+    launchSafe {
       preferences.collectLatest { prefs ->
         adMobCoordinator.syncUmpPreference(prefs.umpConsentObtained)
       }
     }
+    connectivityObserver.startObserving {
+      launchSafe {
+        if (localAuthStore.currentSession().isReadyAndUnlocked) {
+          val res = repository.syncOnConnectivityRestoredIfPending()
+          if (res is RemoteSyncTriggerOutcome.Synced && res.newReferralsRewarded > 0) {
+            _feedbackMessage.value = res.message
+          }
+        }
+      }
+    }
+  }
+
+  override fun onCleared() {
+    connectivityObserver.stopObserving()
+    super.onCleared()
   }
 
   fun onAppForegrounded() {
-    viewModelScope.launch {
+    launchSafe {
       val locked = localAuthStore.checkAndApplyAutoLock()
       if (locked) {
         _feedbackMessage.value = "Sessão bloqueada automaticamente por inatividade."
+      } else if (localAuthStore.currentSession().isReadyAndUnlocked) {
+        triggerBackgroundReferralSync(force = false)
       }
     }
   }
 
   fun onAppBackgrounded() {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
     }
   }
 
   fun touchUserActivity() {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
     }
   }
 
   fun generateSuggestedReferralId(onGenerated: (String) -> Unit) {
-    viewModelScope.launch {
-      onGenerated(repository.generateAvailableReferralId())
+    launchSafe {
+      val generated = repository.generateAvailableReferralId()
+      _idCheckState.value = IdCheckUiState.Idle
+      onGenerated(generated)
+    }
+  }
+
+  fun clearIdCheckState() {
+    if (_idCheckState.value != IdCheckUiState.Idle) {
+      _idCheckState.value = IdCheckUiState.Idle
+    }
+  }
+
+  fun clearReferrerCheckState() {
+    if (_referrerCheckState.value != ReferrerCheckUiState.Idle) {
+      _referrerCheckState.value = ReferrerCheckUiState.Idle
+    }
+  }
+
+  fun resetPreAuthChecks() {
+    _idCheckState.value = IdCheckUiState.Idle
+    _referrerCheckState.value = ReferrerCheckUiState.Idle
+  }
+
+  fun checkReferralIdAvailability(rawId: String) {
+    launchSafe {
+      _idCheckState.value = IdCheckUiState.Checking
+      _idCheckState.value = when (val res = repository.checkRemoteIdAvailability(rawId)) {
+        is ReferralIdAvailability.Available -> IdCheckUiState.Available(
+          id = res.id,
+          note = "ID ${res.id} disponível no QR Friends (não reserva até concluir o cadastro).",
+        )
+        is ReferralIdAvailability.Occupied -> IdCheckUiState.Occupied(res.reason)
+        is ReferralIdAvailability.InvalidFormat -> IdCheckUiState.Invalid(res.reason)
+        is ReferralIdAvailability.NetworkError -> IdCheckUiState.NetworkError(res.reason)
+      }
+    }
+  }
+
+  fun validateReferrerId(rawReferrerId: String, ownId: String?) {
+    launchSafe {
+      _referrerCheckState.value = ReferrerCheckUiState.Checking
+      _referrerCheckState.value = when (val res = repository.validateRemoteReferrer(rawReferrerId, ownId)) {
+        is ReferralValidationOutcome.Valid -> ReferrerCheckUiState.Valid(res.referrerId)
+        is ReferralValidationOutcome.Rejected -> ReferrerCheckUiState.InvalidOrMissing(res.reason)
+        is ReferralValidationOutcome.NetworkError -> ReferrerCheckUiState.NetworkError(res.reason)
+      }
+    }
+  }
+
+  fun onEnterFriendsScreen() {
+    launchSafe {
+      triggerBackgroundReferralSync(force = true)
+    }
+  }
+
+  fun syncQrFriendsNow() {
+    launchSafe {
+      localAuthStore.touchActivity()
+      _isSyncingReferrals.value = true
+      val outcome = repository.syncReferrals(force = true)
+      _isSyncingReferrals.value = false
+      _feedbackMessage.value = when (outcome) {
+        is RemoteSyncTriggerOutcome.Synced -> outcome.message
+        is RemoteSyncTriggerOutcome.Pending -> outcome.message
+        is RemoteSyncTriggerOutcome.Failed -> outcome.message
+      }
+    }
+  }
+
+  fun registerLegacyQrFriendsAccount(optionalReferrerId: String?) {
+    launchSafe {
+      localAuthStore.touchActivity()
+      _isSyncingReferrals.value = true
+      val outcome = repository.registerActiveAccountRemotely(optionalReferrerId)
+      _isSyncingReferrals.value = false
+      _feedbackMessage.value = when (outcome) {
+        is RemoteSyncTriggerOutcome.Synced -> outcome.message
+        is RemoteSyncTriggerOutcome.Pending -> outcome.message
+        is RemoteSyncTriggerOutcome.Failed -> outcome.message
+      }
+    }
+  }
+
+  fun rotateQrFriendsKey() {
+    launchSafe {
+      localAuthStore.touchActivity()
+      _isSyncingReferrals.value = true
+      val outcome = repository.rotateRemoteKey()
+      _isSyncingReferrals.value = false
+      _feedbackMessage.value = when (outcome) {
+        is RemoteSyncTriggerOutcome.Synced -> outcome.message
+        is RemoteSyncTriggerOutcome.Pending -> outcome.message
+        is RemoteSyncTriggerOutcome.Failed -> outcome.message
+      }
+    }
+  }
+
+  private fun triggerBackgroundReferralSync(force: Boolean) {
+    if (repository.remoteSyncPhase.value == RemoteSyncPhase.SYNCING) return
+    launchSafe {
+      _isSyncingReferrals.value = true
+      val outcome = repository.syncReferrals(force = force)
+      _isSyncingReferrals.value = false
+      if (outcome is RemoteSyncTriggerOutcome.Synced && outcome.newReferralsRewarded > 0) {
+        _feedbackMessage.value = outcome.message
+      }
     }
   }
 
@@ -139,7 +328,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     desiredReferralId: String?,
     referredById: String?,
   ) {
-    viewModelScope.launch {
+    launchSafe {
       _isBusy.value = true
       val outcome = repository.registerAccount(
         rawUsername = username,
@@ -153,6 +342,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
         is AuthActionOutcome.Success -> {
           localAuthStore.setAuthenticatedSession(outcome.accountId)
           _hasRegisteredAccount.value = true
+          _idCheckState.value = IdCheckUiState.Idle
+          _referrerCheckState.value = ReferrerCheckUiState.Idle
           _feedbackMessage.value = outcome.message
         }
         is AuthActionOutcome.Failure -> {
@@ -163,12 +354,12 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun loginLocalAccount(username: String, password: String) {
-    viewModelScope.launch {
+    launchSafe {
       val session = localAuthStore.currentSession()
       val remainingLock = session.remainingLockoutSeconds()
       if (remainingLock > 0L) {
         _feedbackMessage.value = "Muitas tentativas. Aguarde ${remainingLock}s para tentar novamente."
-        return@launch
+        return@launchSafe
       }
 
       _isBusy.value = true
@@ -178,6 +369,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
         is AuthActionOutcome.Success -> {
           localAuthStore.setAuthenticatedSession(outcome.accountId)
           _feedbackMessage.value = outcome.message
+          triggerBackgroundReferralSync(force = true)
         }
         is AuthActionOutcome.Failure -> {
           val afterFail = localAuthStore.recordFailedAttempt()
@@ -193,17 +385,17 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun unlockWithPassword(password: String) {
-    viewModelScope.launch {
+    launchSafe {
       val session = localAuthStore.currentSession()
       val activeId = session.activeAccountId
       if (activeId.isNullOrBlank()) {
         _feedbackMessage.value = "Nenhuma conta ativa selecionada. Entre com seu usuário."
-        return@launch
+        return@launchSafe
       }
       val remainingLock = session.remainingLockoutSeconds()
       if (remainingLock > 0L) {
         _feedbackMessage.value = "Bloqueio temporário ativo. Aguarde ${remainingLock}s."
-        return@launch
+        return@launchSafe
       }
       _isBusy.value = true
       val valid = repository.verifyPasswordForAccount(activeId, password)
@@ -211,6 +403,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
       if (valid) {
         localAuthStore.unlockSession()
         _feedbackMessage.value = "Sessão desbloqueada."
+        triggerBackgroundReferralSync(force = true)
       } else {
         val afterFail = localAuthStore.recordFailedAttempt()
         val lockSec = afterFail.remainingLockoutSeconds()
@@ -224,24 +417,25 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun unlockWithBiometricsSucceeded() {
-    viewModelScope.launch {
+    launchSafe {
       val session = localAuthStore.currentSession()
       if (!session.activeAccountId.isNullOrBlank()) {
         localAuthStore.unlockSession()
         _feedbackMessage.value = "Sessão desbloqueada por biometria."
+        triggerBackgroundReferralSync(force = true)
       }
     }
   }
 
   fun lockSessionNow() {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.lockSession()
       _feedbackMessage.value = "Sessão bloqueada manualmente."
     }
   }
 
   fun signOutSession() {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.signOut()
       repository.setActiveAccountId(null)
       _feedbackMessage.value = "Sessão encerrada neste dispositivo."
@@ -249,7 +443,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun setAutoLockMinutes(minutes: Int) {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.setAutoLockMinutes(minutes)
       _feedbackMessage.value = if (minutes == 0) {
         "Bloqueio automático por inatividade desativado."
@@ -260,10 +454,10 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun setBiometricEnabled(enabled: Boolean) {
-    viewModelScope.launch {
+    launchSafe {
       if (enabled && biometricAvailability != BiometricAvailability.AVAILABLE) {
         _feedbackMessage.value = "Biometria indisponível ou não cadastrada neste dispositivo."
-        return@launch
+        return@launchSafe
       }
       localAuthStore.setBiometricEnabled(enabled)
       _feedbackMessage.value = if (enabled) "Desbloqueio biométrico ativado." else "Desbloqueio biométrico desativado."
@@ -271,27 +465,27 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun setThemeMode(mode: ThemeMode) {
-    viewModelScope.launch { preferencesStore.setThemeMode(mode) }
+    launchSafe { preferencesStore.setThemeMode(mode) }
   }
 
   fun completeOnboarding() {
-    viewModelScope.launch { preferencesStore.setOnboardingCompleted(true) }
+    launchSafe { preferencesStore.setOnboardingCompleted(true) }
   }
 
   fun setReducedMotion(enabled: Boolean) {
-    viewModelScope.launch { preferencesStore.setReducedMotion(enabled) }
+    launchSafe { preferencesStore.setReducedMotion(enabled) }
   }
 
   fun setHapticsEnabled(enabled: Boolean) {
-    viewModelScope.launch { preferencesStore.setHapticsEnabled(enabled) }
+    launchSafe { preferencesStore.setHapticsEnabled(enabled) }
   }
 
   fun setSoundEffectsEnabled(enabled: Boolean) {
-    viewModelScope.launch { preferencesStore.setSoundEffectsEnabled(enabled) }
+    launchSafe { preferencesStore.setSoundEffectsEnabled(enabled) }
   }
 
   fun updateProfile(displayName: String, handle: String) {
-    viewModelScope.launch {
+    launchSafe {
       val ok = repository.updateProfile(displayName, handle)
       _feedbackMessage.value = if (ok) {
         "Perfil atualizado no banco local Room."
@@ -306,7 +500,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     merchantNameOverride: String? = null,
     purchaseCentsOverride: Long? = null,
   ) {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       when (val outcome = repository.submitFiscalScan(rawPayloadOrKey, merchantNameOverride, purchaseCentsOverride)) {
         is FiscalScanOutcome.Accepted -> {
@@ -327,7 +521,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun convertQrCoins(qrCoinsToConvert: Long, onResult: (Boolean) -> Unit = {}) {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       val ok = repository.convertQrCoins(qrCoinsToConvert)
       _feedbackMessage.value = if (ok) {
@@ -340,7 +534,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun claimMission(missionId: String) {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       val claimed = repository.claimMission(missionId)
       _feedbackMessage.value = if (claimed != null) {
@@ -352,7 +546,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun applyReferralCode(rawCode: String) {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       when (val outcome = repository.linkReferralCode(rawCode)) {
         is ReferralLinkOutcome.Accepted -> {
@@ -366,7 +560,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun performDailyCheckIn() {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       val done = repository.performDailyCheckIn()
       _feedbackMessage.value = if (done) {
@@ -378,7 +572,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun grantUmpConsent() {
-    viewModelScope.launch {
+    launchSafe {
       preferencesStore.setUmpConsentObtained(true)
       adMobCoordinator.grantUmpConsent()
       _feedbackMessage.value = "Consentimento UMP confirmado. Slots de teste AdMob prontos."
@@ -386,7 +580,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun triggerRewardedAd() {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       when (val outcome = adMobCoordinator.requestRewardedAdPresentation(AdFormat.REWARDED)) {
         is AdRewardOutcome.Blocked -> {
@@ -411,7 +605,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
 
   private fun startAdCooldownTicker() {
     cooldownTickerJob?.cancel()
-    cooldownTickerJob = viewModelScope.launch {
+    cooldownTickerJob = launchSafe {
       while (adMobCoordinator.state.value.rewardedCooldownRemainingSec > 0L) {
         delay(1_000L)
         adMobCoordinator.refreshCooldownState()
@@ -420,7 +614,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun unlockStoreItem(productId: String) {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       when (val outcome = repository.unlockStoreProduct(productId)) {
         is StorePurchaseOutcome.Purchased -> {
@@ -434,7 +628,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun equipStoreItem(productId: String) {
-    viewModelScope.launch {
+    launchSafe {
       localAuthStore.touchActivity()
       val ok = repository.equipStoreProduct(productId)
       _feedbackMessage.value = if (ok) {
@@ -446,11 +640,11 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun markNotificationsRead() {
-    viewModelScope.launch { repository.markAllNotificationsRead() }
+    launchSafe { repository.markAllNotificationsRead() }
   }
 
   fun prepareEncryptedBackupExport(passphrase: String) {
-    viewModelScope.launch {
+    launchSafe {
       _isBusy.value = true
       val outcome = repository.exportEncryptedBackup(passphrase)
       _isBusy.value = false
@@ -472,7 +666,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun restoreEncryptedBackup(envelopeJson: String, passphrase: String) {
-    viewModelScope.launch {
+    launchSafe {
       _isBusy.value = true
       val outcome = repository.importEncryptedBackup(envelopeJson, passphrase)
       _isBusy.value = false
@@ -491,7 +685,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun deleteLocalAccount() {
-    viewModelScope.launch {
+    launchSafe {
       _isBusy.value = true
       val deleted = repository.deleteActiveAccountLocally()
       if (deleted) {

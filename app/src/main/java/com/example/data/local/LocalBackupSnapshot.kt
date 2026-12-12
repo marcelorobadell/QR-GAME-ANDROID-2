@@ -24,6 +24,8 @@ data class BackupAccountDto(
   val activeEffectName: String?,
   val advancedAnalyticsUnlocked: Boolean,
   val createdAtEpochMs: Long,
+  val wasRemotelyRegistered: Boolean = false,
+  val remotePublicKeyBase64: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

@@ -40,102 +40,180 @@ object ReferralIdValidator {
   }
 }
 
-/**
- * Estrutura conceitual do registro público externo (Seção 08), estritamente sem dados privados:
- * proibido incluir senhas, hashes, e-mails, logins, saldos, evolução ou dados fiscais.
- */
+enum class RemoteRegistrationStatus(val label: String) {
+  NOT_REGISTERED("Não registrada no QR Friends"),
+  PENDING("Registro pendente de envio"),
+  REGISTERED("Ativa no QR Friends"),
+  CONFLICT_LEGACY("ID já ocupada em outro aparelho"),
+  KEY_LOST("Chave do aparelho ausente"),
+}
+
+enum class RemoteSyncPhase {
+  IDLE,
+  CHECKING,
+  SYNCING,
+  SYNCED,
+  PENDING_RETRY,
+  ERROR,
+}
+
 @JsonClass(generateAdapter = true)
 data class PublicReferralUserEntry(
   val id: String,
-  @Json(name = "public_alias") val publicAlias: String? = null,
+  @Json(name = "public_key") val publicKey: String? = null,
+  @Json(name = "created_at") val createdAt: String? = null,
+  @Json(name = "referred_by") val referredBy: String? = null,
+  @Json(name = "key_rotated_at") val keyRotatedAt: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
 data class PublicReferralEventEntry(
   @Json(name = "event_id") val eventId: String,
+  val type: String = "referral.created",
+  val role: String? = null,
   @Json(name = "referrer_id") val referrerId: String,
-  @Json(name = "referred_id") val referredId: String,
-  val status: String,
+  @Json(name = "referee_id") val refereeId: String,
+  @Json(name = "created_at") val createdAt: String,
 )
 
 @JsonClass(generateAdapter = true)
 data class PublicReferralRegistryDocument(
-  val version: String = "1",
+  val version: Int = 2,
+  @Json(name = "updated_at") val updatedAt: String? = null,
   val users: List<PublicReferralUserEntry> = emptyList(),
   val referrals: List<PublicReferralEventEntry> = emptyList(),
 )
 
-data class ReferralEventRecord(
-  val eventId: String,
-  val referrerId: String,
-  val referredId: String,
-  val status: String,
-  val ownershipProofFingerprint: String,
+data class RemoteHealthInfo(
+  val apiVersion: String,
+  val schemaVersion: Int,
+  val serverTimeSeconds: Long,
+  val githubReachable: Boolean,
 )
 
 sealed class ReferralIdAvailability {
-  data object Available : ReferralIdAvailability()
-  data class Unavailable(val reason: String) : ReferralIdAvailability()
-  data class PendingExternalApproval(val message: String) : ReferralIdAvailability()
+  data class Available(val id: String, val serverTimeSeconds: Long) : ReferralIdAvailability()
+  data class Occupied(val id: String, val reason: String, val serverTimeSeconds: Long?) : ReferralIdAvailability()
+  data class InvalidFormat(val reason: String) : ReferralIdAvailability()
+  data class NetworkError(val reason: String, val isRateLimited: Boolean = false) : ReferralIdAvailability()
 }
 
-sealed class ReferralGatewayResult {
-  data class Confirmed(val message: String) : ReferralGatewayResult()
-  data class QueuedPendingApproval(val message: String) : ReferralGatewayResult()
-  data class Rejected(val reason: String) : ReferralGatewayResult()
+sealed class ReferralValidationOutcome {
+  data class Valid(
+    val referrerId: String,
+    val referrerCreatedAt: String?,
+  ) : ReferralValidationOutcome()
+
+  data class Rejected(
+    val code: String,
+    val reason: String,
+  ) : ReferralValidationOutcome()
+
+  data class NetworkError(
+    val reason: String,
+    val isRateLimited: Boolean = false,
+  ) : ReferralValidationOutcome()
+}
+
+sealed class RemoteRegisterOutcome {
+  data class Confirmed(
+    val userId: String,
+    val createdAt: String,
+    val referredBy: String?,
+    val referralEvent: PublicReferralEventEntry?,
+    val commitSha: String?,
+    val serverTimeSeconds: Long,
+  ) : RemoteRegisterOutcome()
+
+  data class ConflictAlreadyRegistered(val message: String) : RemoteRegisterOutcome()
+  data class ReferrerNotFound(val message: String) : RemoteRegisterOutcome()
+  data class Rejected(val code: String, val message: String) : RemoteRegisterOutcome()
+  data class TransientError(
+    val code: String,
+    val message: String,
+    val isRateLimited: Boolean = false,
+  ) : RemoteRegisterOutcome()
+}
+
+sealed class RemoteSyncOutcome {
+  data class Success(
+    val userId: String,
+    val events: List<PublicReferralEventEntry>,
+    val count: Int,
+    val totalMatching: Int,
+    val cursor: String?,
+    val hasMore: Boolean,
+    val serverTimeSeconds: Long,
+  ) : RemoteSyncOutcome()
+
+  data class AuthError(val code: String, val message: String) : RemoteSyncOutcome()
+  data class TransientError(
+    val code: String,
+    val message: String,
+    val isRateLimited: Boolean = false,
+  ) : RemoteSyncOutcome()
+}
+
+sealed class RemoteAuthVerifyOutcome {
+  data class Verified(
+    val userId: String,
+    val createdAt: String?,
+    val referredBy: String?,
+    val serverTimeSeconds: Long,
+  ) : RemoteAuthVerifyOutcome()
+
+  data class AuthRejected(val code: String, val message: String) : RemoteAuthVerifyOutcome()
+  data class TransientError(val code: String, val message: String) : RemoteAuthVerifyOutcome()
+}
+
+sealed class RemoteKeyRotateOutcome {
+  data class Rotated(
+    val userId: String,
+    val commitSha: String?,
+    val serverTimeSeconds: Long,
+  ) : RemoteKeyRotateOutcome()
+
+  data class AuthRejected(val code: String, val message: String) : RemoteKeyRotateOutcome()
+  data class TransientError(val code: String, val message: String) : RemoteKeyRotateOutcome()
 }
 
 /**
- * Contrato para futura integração externa do sistema QR Friends (Seções 08, 09 e 20).
- * A infraestrutura externa (ex.: leitor JSON público no GitHub + intermediário mínimo autorizado)
- * permanece pendente de aprovação arquitetural; nenhum token/segredo é incorporado no APK.
+ * Contrato definitivo do cliente QR Friends integrado à API Cloudflare Worker (qr-game-api v1.2.0).
+ * Nenhum segredo, PAT ou senha local trafega por este contrato.
  */
 interface ReferralRegistryGateway {
-  val isExternalInfrastructureApproved: Boolean
+  suspend fun checkHealth(): Result<RemoteHealthInfo>
 
   suspend fun checkIdAvailability(referralId: String): ReferralIdAvailability
 
+  suspend fun validateReferral(
+    candidateId: String,
+    referredBy: String,
+  ): ReferralValidationOutcome
+
   suspend fun registerPlayerId(
     referralId: String,
-    publicAlias: String,
-    ownershipProofFingerprint: String,
-  ): ReferralGatewayResult
+    referredBy: String?,
+    keyAlias: String,
+    idempotencyKey: String,
+  ): RemoteRegisterOutcome
 
-  suspend fun submitReferralEvent(event: ReferralEventRecord): ReferralGatewayResult
-
-  suspend fun fetchValidatedEventsForReferrer(referrerId: String): List<ReferralEventRecord>
-}
-
-class PendingApprovalReferralGateway : ReferralRegistryGateway {
-  override val isExternalInfrastructureApproved: Boolean = false
-
-  override suspend fun checkIdAvailability(referralId: String): ReferralIdAvailability {
-    val err = ReferralIdValidator.validationErrorOrNull(referralId)
-    if (err != null) return ReferralIdAvailability.Unavailable(err)
-    return ReferralIdAvailability.PendingExternalApproval(
-      "Formato válido (${ReferralIdValidator.normalize(referralId)}). Registro global aguarda aprovação da infraestrutura externa.",
-    )
-  }
-
-  override suspend fun registerPlayerId(
+  suspend fun syncReferralsPage(
     referralId: String,
-    publicAlias: String,
-    ownershipProofFingerprint: String,
-  ): ReferralGatewayResult {
-    val err = ReferralIdValidator.validationErrorOrNull(referralId)
-    if (err != null) return ReferralGatewayResult.Rejected(err)
-    return ReferralGatewayResult.QueuedPendingApproval(
-      "ID $referralId vinculada localmente; publicação externa aguarda aprovação da infraestrutura.",
-    )
-  }
+    keyAlias: String,
+    since: String?,
+    limit: Int = 100,
+  ): RemoteSyncOutcome
 
-  override suspend fun submitReferralEvent(event: ReferralEventRecord): ReferralGatewayResult {
-    return ReferralGatewayResult.QueuedPendingApproval(
-      "Evento ${event.eventId} registrado localmente para processamento idempotente quando o serviço externo for aprovado.",
-    )
-  }
+  suspend fun verifyAuth(
+    referralId: String,
+    keyAlias: String,
+  ): RemoteAuthVerifyOutcome
 
-  override suspend fun fetchValidatedEventsForReferrer(referrerId: String): List<ReferralEventRecord> {
-    return emptyList()
-  }
+  suspend fun rotateKey(
+    referralId: String,
+    currentKeyAlias: String,
+    newPublicKeyBase64Url: String,
+    idempotencyKey: String,
+  ): RemoteKeyRotateOutcome
 }

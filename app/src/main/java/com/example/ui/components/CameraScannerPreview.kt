@@ -86,6 +86,7 @@ private class Camera2PreviewController(
   private val appContext: Context,
   private val onAvailabilityChanged: (Boolean) -> Unit,
 ) {
+  private val lock = Any()
   private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
   private var backgroundThread: HandlerThread? = null
   private var backgroundHandler: Handler? = null
@@ -94,16 +95,20 @@ private class Camera2PreviewController(
   private var previewRequestBuilder: CaptureRequest.Builder? = null
   private var previewSurface: Surface? = null
   private var isOpening = false
+  @Volatile
+  private var isReleased = false
   private var torchOn = false
   private var autoFocusOn = true
 
   fun openCameraIfNeeded(surfaceTexture: SurfaceTexture) {
-    if (cameraDevice == null && !isOpening) {
-      openCamera(surfaceTexture)
+    synchronized(lock) {
+      if (isReleased || cameraDevice != null || isOpening) return
     }
+    openCamera(surfaceTexture)
   }
 
   fun openCamera(surfaceTexture: SurfaceTexture) {
+    if (isReleased) return
     if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
       onAvailabilityChanged(false)
       return
@@ -112,7 +117,17 @@ private class Camera2PreviewController(
       onAvailabilityChanged(false)
       return
     }
-    if (isOpening || cameraDevice != null) return
+
+    val handler: Handler
+    synchronized(lock) {
+      if (isReleased || isOpening || cameraDevice != null) return
+      startBackgroundThread()
+      handler = backgroundHandler ?: run {
+        onAvailabilityChanged(false)
+        return
+      }
+      isOpening = true
+    }
 
     val rearCameraId = runCatching {
       manager.cameraIdList.firstOrNull { id ->
@@ -122,63 +137,92 @@ private class Camera2PreviewController(
     }.getOrNull()
 
     if (rearCameraId == null) {
+      synchronized(lock) { isOpening = false }
       onAvailabilityChanged(false)
       return
     }
-
-    startBackgroundThread()
-    isOpening = true
 
     runCatching {
       manager.openCamera(
         rearCameraId,
         object : CameraDevice.StateCallback() {
           override fun onOpened(camera: CameraDevice) {
-            isOpening = false
-            cameraDevice = camera
+            synchronized(lock) {
+              isOpening = false
+              if (isReleased) {
+                runCatching { camera.close() }
+                return
+              }
+              cameraDevice = camera
+            }
             onAvailabilityChanged(true)
             createPreviewSession(camera, surfaceTexture)
           }
 
           override fun onDisconnected(camera: CameraDevice) {
-            isOpening = false
-            camera.close()
-            cameraDevice = null
+            synchronized(lock) {
+              isOpening = false
+              runCatching { camera.close() }
+              if (cameraDevice === camera) cameraDevice = null
+            }
             onAvailabilityChanged(false)
           }
 
           override fun onError(camera: CameraDevice, error: Int) {
-            isOpening = false
-            camera.close()
-            cameraDevice = null
+            synchronized(lock) {
+              isOpening = false
+              runCatching { camera.close() }
+              if (cameraDevice === camera) cameraDevice = null
+            }
             onAvailabilityChanged(false)
           }
         },
-        backgroundHandler,
+        handler,
       )
     }.onFailure {
-      isOpening = false
+      synchronized(lock) { isOpening = false }
       onAvailabilityChanged(false)
     }
   }
 
   private fun createPreviewSession(camera: CameraDevice, surfaceTexture: SurfaceTexture) {
-    surfaceTexture.setDefaultBufferSize(1280, 720)
-    val surface = Surface(surfaceTexture)
-    previewSurface = surface
+    val handler: Handler
+    val surface: Surface
+    synchronized(lock) {
+      if (isReleased || cameraDevice !== camera) return
+      val thread = backgroundThread
+      val currentHandler = backgroundHandler
+      if (thread == null || !thread.isAlive || currentHandler == null) return
+      handler = currentHandler
+
+      surface = runCatching {
+        surfaceTexture.setDefaultBufferSize(1280, 720)
+        Surface(surfaceTexture)
+      }.getOrNull() ?: return
+      previewSurface?.release()
+      previewSurface = surface
+    }
 
     runCatching {
       val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
         addTarget(surface)
       }
-      previewRequestBuilder = builder
+      synchronized(lock) {
+        if (isReleased || cameraDevice !== camera) return
+        previewRequestBuilder = builder
+      }
       @Suppress("DEPRECATION")
       camera.createCaptureSession(
         listOf(surface),
         object : CameraCaptureSession.StateCallback() {
           override fun onConfigured(session: CameraCaptureSession) {
-            if (cameraDevice == null) return
-            captureSession = session
+            synchronized(lock) {
+              if (isReleased || cameraDevice !== camera) {
+                runCatching { session.close() }
+                return
+              }
+              captureSession = session
+            }
             applyControlsAndRepeat()
           }
 
@@ -186,7 +230,7 @@ private class Camera2PreviewController(
             onAvailabilityChanged(false)
           }
         },
-        backgroundHandler,
+        handler,
       )
     }.onFailure {
       onAvailabilityChanged(false)
@@ -194,18 +238,34 @@ private class Camera2PreviewController(
   }
 
   fun updateCaptureControls(torchEnabled: Boolean, autoFocusEnabled: Boolean) {
-    torchOn = torchEnabled
-    autoFocusOn = autoFocusEnabled
+    synchronized(lock) {
+      torchOn = torchEnabled
+      autoFocusOn = autoFocusEnabled
+    }
     applyControlsAndRepeat()
   }
 
   private fun applyControlsAndRepeat() {
-    val session = captureSession ?: return
-    val builder = previewRequestBuilder ?: return
+    val session: CameraCaptureSession
+    val builder: CaptureRequest.Builder
+    val handler: Handler
+    val af: Boolean
+    val torch: Boolean
+    synchronized(lock) {
+      if (isReleased) return
+      session = captureSession ?: return
+      builder = previewRequestBuilder ?: return
+      val thread = backgroundThread
+      val currentHandler = backgroundHandler
+      if (thread == null || !thread.isAlive || currentHandler == null) return
+      handler = currentHandler
+      af = autoFocusOn
+      torch = torchOn
+    }
     runCatching {
       builder.set(
         CaptureRequest.CONTROL_AF_MODE,
-        if (autoFocusOn) {
+        if (af) {
           CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
         } else {
           CameraMetadata.CONTROL_AF_MODE_OFF
@@ -213,34 +273,41 @@ private class Camera2PreviewController(
       )
       builder.set(
         CaptureRequest.FLASH_MODE,
-        if (torchOn) CameraMetadata.FLASH_MODE_TORCH else CameraMetadata.FLASH_MODE_OFF,
+        if (torch) CameraMetadata.FLASH_MODE_TORCH else CameraMetadata.FLASH_MODE_OFF,
       )
-      session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+      session.setRepeatingRequest(builder.build(), null, handler)
     }
   }
 
   fun closeCamera() {
-    runCatching { captureSession?.close() }
-    captureSession = null
-    runCatching { cameraDevice?.close() }
-    cameraDevice = null
-    previewRequestBuilder = null
-    previewSurface?.release()
-    previewSurface = null
-    isOpening = false
+    synchronized(lock) {
+      runCatching { captureSession?.close() }
+      captureSession = null
+      runCatching { cameraDevice?.close() }
+      cameraDevice = null
+      previewRequestBuilder = null
+      runCatching { previewSurface?.release() }
+      previewSurface = null
+      isOpening = false
+    }
   }
 
   fun release() {
-    closeCamera()
-    backgroundThread?.quitSafely()
-    backgroundThread = null
-    backgroundHandler = null
+    synchronized(lock) {
+      isReleased = true
+      closeCamera()
+      runCatching { backgroundThread?.quitSafely() }
+      backgroundThread = null
+      backgroundHandler = null
+    }
   }
 
   private fun startBackgroundThread() {
-    if (backgroundThread == null) {
-      backgroundThread = HandlerThread("QrCashCameraThread").apply { start() }
-      backgroundHandler = Handler(backgroundThread!!.looper)
+    val existing = backgroundThread
+    if (existing == null || !existing.isAlive) {
+      val thread = HandlerThread("QrCashCameraThread").apply { start() }
+      backgroundThread = thread
+      backgroundHandler = Handler(thread.looper)
     }
   }
 }

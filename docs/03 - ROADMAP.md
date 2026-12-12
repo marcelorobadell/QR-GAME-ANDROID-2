@@ -1,15 +1,15 @@
 # 03 — Roadmap de Implementação
 
-> **Reestruturação Local-First (`0.9.0-local-first`):** O roadmap foi realinhado para refletir o modelo predominante local do aplicativo Android, mantendo como legado desacoplado as etapas baseadas em VPS/Laravel/Painel Web.
+> **Reestruturação Local-First + QR Friends (`0.9.2-qr-friends`):** O roadmap reflete o modelo Local-First do aplicativo Android integrado ao Worker oficial `qr-game-api` v1.2.0 para indicações globais, mantendo `backend/` como legado desacoplado em disco.
 
 | Bloco / Fase | Escopo | Status Atual |
 |---|---|---|
 | **Fase 00–01 & Blocos 01–03** | Identidade visual, Design System, moedas 3D/Canvas, temas, `22` telas originais e Onboarding (`Anotação 007`) | **Concluído** (UI aguarda verificação visual em dispositivo/emulador) |
-| **Reestruturação Local-First** | Centralização `EconomyRulesConfig`, remoção de acoplamentos `Retrofit`/`Laravel`/`Outbox`/`DemoRepo` do app, Room v2 (`11` tabelas + `MIGRATION_1_2`), Auth Local (`PBKDF2`, Keystore AES/HMAC, brute-force, auto-lock, biometria), Auth Gate estrito (`23` rotas), Backup Criptografado SAF e ID numérico `4–8` dígitos | **Concluído em código e testes JVM** (UI aguarda validação em aparelho/emulador) |
+| **Reestruturação Local-First** | Centralização `EconomyRulesConfig`, remoção de acoplamentos `Retrofit`/`Laravel`/`Outbox`/`DemoRepo` do app, Room v3 (`12` tabelas + `MIGRATION_1_2` & `MIGRATION_2_3`), Auth Local (`PBKDF2`, Keystore AES/HMAC, brute-force, auto-lock, biometria), Auth Gate estrito (`23` rotas), Backup Criptografado SAF e ID numérico `4–8` dígitos | **Concluído em código e testes JVM/Robolectric** (UI aguarda validação em aparelho físico) |
 | **Leitura Fiscal Estrutural** | `Camera2` ao vivo + `NfeQrParser` + unicidade local SHA-256 + contrato `ExternalFiscalLookupGateway` | **Concluído localmente**; ML Kit Barcode & consulta SEFAZ online pendentes |
 | **Economia `QR-COIN` & `U$-D`** | Cálculo exato `BigDecimal`/`Long`, conversão `100.000 : 1`, transação atômica Room + assinatura HMAC-SHA256 | **Concluído localmente** (percentual definitivo de cashback pendente em `docs/14`) |
 | **Carteira Virtual & `QR Store`** | Carteira interna (`500 U$-D` neutro), compra idempotente em `U$-D` (v1.0) e aplicação real de tema/moldura equipados | **Concluído localmente** (especificação do módulo aos `500 U$-D` pendente em `docs/14`) |
-| **QR Friends (Local + Contrato Externo)** | ID numérica `4–8` dígitos com zeros à esquerda, bloqueio de autoindicação/duplicidade local e contrato `PendingApprovalReferralGateway` | **Local concluído**; registro externo global (GitHub JSON + broker mínimo) aguarda aprovação em `docs/14` |
+| **QR Friends (`qr-game-api` v1.2.0)** | ID numérica `4–8` dígitos com zeros à esquerda, `QrFriendsCrypto` (ECDSA P-256 `QRGAME-V1`), `QrFriendsApiGateway`, `ConnectivityObserver`, `local_referral_events`, paginação e idempotência por `event_id` | **Integrado e validado em 50/50 testes**; aguarda homologação física entre 2 aparelhos e decisão sobre bônus do indicado em `docs/14` |
 | **Missões, Níveis e Conquistas** | Progressão reativa via transações locais no Room (`01 Bronze` a `10 Supreme`) | **Concluído localmente** |
 | **Google AdMob Modular** | UMP consent, 6 formatos, IDs de teste, cooldown/cota persistidos no Room, recompensa travada em `QR-XP` | **Arquitetura modular concluída**; vinculação de SDKs Maven & IDs de produção pendente |
 | **Legado Backend / Painel Web** | Artefatos prévios em `backend/` (Laravel/MySQL/VPS) | **Desacoplado (Legado em disco — não obrigatório no modelo Local-First)** |

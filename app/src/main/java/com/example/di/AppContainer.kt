@@ -6,17 +6,20 @@ import com.example.data.local.LocalEcosystemRepository
 import com.example.data.local.QrCashDatabase
 import com.example.data.preferences.LocalAuthStore
 import com.example.data.preferences.UserPreferencesStore
+import com.example.data.remote.ConnectivityObserver
+import com.example.data.remote.HttpsUrlConnectionTransport
+import com.example.data.remote.QrFriendsApiGateway
+import com.example.data.security.AndroidKeyStoreEcdsaKeyProvider
 import com.example.data.security.LocalCryptoVault
+import com.example.data.security.QrFriendsCrypto
 import com.example.domain.ads.AdMobCoordinator
 import com.example.domain.fiscal.ExternalFiscalLookupGateway
 import com.example.domain.fiscal.LocalOnlyFiscalLookupGateway
-import com.example.domain.referrals.PendingApprovalReferralGateway
 import com.example.domain.referrals.ReferralRegistryGateway
 import com.squareup.moshi.Moshi
 
 /**
- * Container de dependências Local-First (Seção 02 / Seção 14).
- * Sem dependências de Retrofit, OkHttp, servidor Laravel remoto ou fila Outbox.
+ * Container de dependências Local-First com integração definitiva QR Friends (`qr-game-api` v1.2.0).
  */
 class AppContainer(context: Context) {
   private val appContext = context.applicationContext
@@ -27,6 +30,10 @@ class AppContainer(context: Context) {
 
   val cryptoVault: LocalCryptoVault by lazy {
     LocalCryptoVault(moshi = moshi)
+  }
+
+  val qrFriendsCrypto: QrFriendsCrypto by lazy {
+    QrFriendsCrypto(keyProvider = AndroidKeyStoreEcdsaKeyProvider())
   }
 
   val preferencesStore: UserPreferencesStore by lazy {
@@ -41,8 +48,16 @@ class AppContainer(context: Context) {
     DatabaseProvider.getDatabase(appContext)
   }
 
+  val connectivityObserver: ConnectivityObserver by lazy {
+    ConnectivityObserver(appContext)
+  }
+
   val referralGateway: ReferralRegistryGateway by lazy {
-    PendingApprovalReferralGateway()
+    QrFriendsApiGateway(
+      crypto = qrFriendsCrypto,
+      transport = HttpsUrlConnectionTransport(),
+      moshi = moshi,
+    )
   }
 
   val externalFiscalGateway: ExternalFiscalLookupGateway by lazy {
@@ -53,6 +68,7 @@ class AppContainer(context: Context) {
     LocalEcosystemRepository(
       database = database,
       cryptoVault = cryptoVault,
+      qrFriendsCrypto = qrFriendsCrypto,
       referralGateway = referralGateway,
       externalFiscalGateway = externalFiscalGateway,
       moshi = moshi,
