@@ -27,6 +27,7 @@ data class BackupAccountDto(
   val wasRemotelyRegistered: Boolean = false,
   val remotePublicKeyBase64: String? = null,
   val remoteKeyAlias: String? = null,
+  val portableEcdsaKey: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -142,4 +143,17 @@ data class LocalBackupSnapshot(
   val storeInventory: List<BackupStoreItemDto>,
   val adRewards: List<BackupAdRewardDto>,
   val referrals: List<BackupReferralDto>,
+  val referralEvents: List<BackupReferralEventDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class BackupReferralEventDto(
+  val eventId: String,
+  val eventType: String,
+  val role: String,
+  val referrerId: String,
+  val refereeId: String,
+  val remoteCreatedAt: String,
+  val rewardMicros: Long,
+  val processedAtEpochMs: Long,
 )

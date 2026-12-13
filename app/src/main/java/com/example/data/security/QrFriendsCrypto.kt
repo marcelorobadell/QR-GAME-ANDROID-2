@@ -31,6 +31,9 @@ data class QrFriendsSignedHeaders(
 )
 
 interface EcdsaKeyProvider {
+  val supportsPortableKeys: Boolean get() = false
+  fun exportPortableKey(alias: String): String? = null
+  fun importPortableKey(alias: String, encoded: String): Boolean = false
   fun hasKey(alias: String): Boolean
   fun getOrCreateKeyPair(alias: String): PublicKey
   fun getPublicKey(alias: String): PublicKey?
@@ -102,7 +105,16 @@ class AndroidKeyStoreEcdsaKeyProvider : EcdsaKeyProvider {
 /**
  * Provedor ECDSA P-256 em memória para testes unitários JVM / Robolectric.
  */
-class InMemoryTestEcdsaKeyProvider : EcdsaKeyProvider {
+class InMemoryTestEcdsaKeyProvider(override val supportsPortableKeys: Boolean = false) : EcdsaKeyProvider {
+  override fun exportPortableKey(alias: String): String? = if (supportsPortableKeys) pairs[alias]?.let(PortableEcdsaKeyCodec::encode) else null
+  override fun importPortableKey(alias: String, encoded: String): Boolean {
+    if (!supportsPortableKeys) return false
+    val pair = PortableEcdsaKeyCodec.decode(encoded)
+    val old = pairs[alias]
+    if (old != null) return old.public.encoded.contentEquals(pair.public.encoded)
+    pairs[alias] = pair
+    return true
+  }
   private val pairs = mutableMapOf<String, KeyPair>()
 
   override fun hasKey(alias: String): Boolean = pairs.containsKey(alias)
@@ -133,7 +145,7 @@ class InMemoryTestEcdsaKeyProvider : EcdsaKeyProvider {
 
 /**
  * Camada criptográfica oficial do QR Friends (ECDSA P-256 / SHA-256 + protocolo QRGAME-V1).
- * - Chave privada única por conta mantida no Android Keystore (jamais exportada ou incluída em backups).
+ * - Chave legada não exportável; chaves portáteis cifradas localmente e no backup explícito.
  * - Chave pública exportada exclusivamente como ponto SEC1 não comprimido (0x04 || X(32) || Y(32), 65 bytes)
  *   em base64url sem padding (87 caracteres).
  * - Assinatura convertida estritamente de ASN.1 DER para IEEE P1363 (r || s, 64 bytes) em base64url sem padding.
@@ -153,6 +165,13 @@ class QrFriendsCrypto(
     }
   }
 
+  val supportsPortableKeys: Boolean get() = keyProvider.supportsPortableKeys
+  fun exportPortableKey(alias: String): String? = keyProvider.exportPortableKey(alias)
+  fun restorePortableKey(alias: String, encoded: String, expectedPublicKey: String): Boolean = runCatching {
+    val pair = PortableEcdsaKeyCodec.decode(encoded)
+    require(encodeSec1UncompressedBase64Url(pair.public) == expectedPublicKey)
+    keyProvider.importPortableKey(alias, encoded) && getSec1Base64UrlOrNull(alias) == expectedPublicKey
+  }.getOrDefault(false)
   fun hasKey(alias: String): Boolean = keyProvider.hasKey(alias)
 
   fun ensureKeyPairAndGetSec1Base64Url(alias: String): String {

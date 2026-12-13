@@ -9,7 +9,7 @@ import com.example.data.preferences.UserPreferencesStore
 import com.example.data.remote.ConnectivityObserver
 import com.example.data.remote.HttpsUrlConnectionTransport
 import com.example.data.remote.QrFriendsApiGateway
-import com.example.data.security.AndroidKeyStoreEcdsaKeyProvider
+import com.example.data.security.PortableEcdsaKeyProvider
 import com.example.data.security.LocalCryptoVault
 import com.example.data.security.QrFriendsCrypto
 import com.example.domain.ads.AdMobCoordinator
@@ -33,7 +33,7 @@ class AppContainer(context: Context) {
   }
 
   val qrFriendsCrypto: QrFriendsCrypto by lazy {
-    QrFriendsCrypto(keyProvider = AndroidKeyStoreEcdsaKeyProvider())
+    QrFriendsCrypto(keyProvider = PortableEcdsaKeyProvider(appContext))
   }
 
   val preferencesStore: UserPreferencesStore by lazy {

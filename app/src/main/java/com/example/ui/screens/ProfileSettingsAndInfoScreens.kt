@@ -506,7 +506,7 @@ fun ProfileScreen(
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Exportar Backup Criptografado", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
             Text(
-              text = "Defina uma senha forte (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres) para proteger seu arquivo AES-256-GCM. Guarde essa senha com segurança. A chave ECDSA do QR Friends permanece vinculada somente a este aparelho.",
+              text = "Defina uma senha forte (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres) para proteger seu arquivo AES-256-GCM. Guarde essa senha com segurança. A chave recuperável do QR Friends integra o arquivo protegido. Para backup integral use pelo menos 12 caracteres. Não compartilhe o arquivo e a senha; após rotação, gere novo backup.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )

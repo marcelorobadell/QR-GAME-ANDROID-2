@@ -691,6 +691,65 @@ class QrFriendsIntegrationTest {
   }
 
   @Test
+  fun `20b_portable_backup_recovers_key_and_syncs_on_new_device`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db1 = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val db2 = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val moshi = newTestMoshi()
+    val vault = LocalCryptoVault(keyProvider = InMemoryTestSecretKeyProvider(), moshi = moshi)
+
+    val cryptoDeviceA = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider(supportsPortableKeys = true))
+    val cryptoDeviceB = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider(supportsPortableKeys = true)) // Novo dispositivo sem a chave A
+    val transport = MockApiTransport { req ->
+      when {
+        req.url.endsWith("/v1/users/check") -> HttpResponseData(200, """{"ok":true,"data":{"id":"0333","valid_format":true,"available":true,"registered":false,"reason":"AVAILABLE","server_time":1760000000}}""")
+        req.url.endsWith("/v1/users/register") -> HttpResponseData(201, """{"ok":true,"data":{"user":{"id":"0333","created_at":"2026-12-12T00:00:00Z"},"referral":null,"server_time":1760000000}}""")
+        req.url.endsWith("/v1/referrals/sync") -> HttpResponseData(200, """{"ok":true,"data":{"id":"0333","events":[],"count":0,"total_matching":0,"cursor":null,"has_more":false,"server_time":1760000001}}""")
+        else -> HttpResponseData(404, "{}")
+      }
+    }
+    val repoA = LocalEcosystemRepository(
+      database = db1,
+      cryptoVault = vault,
+      qrFriendsCrypto = cryptoDeviceA,
+      referralGateway = QrFriendsApiGateway(cryptoDeviceA, transport, moshi, nowEpochSecondsProvider = { 1760000000L }),
+      moshi = moshi,
+    )
+    val repoB = LocalEcosystemRepository(
+      database = db2,
+      cryptoVault = vault,
+      qrFriendsCrypto = cryptoDeviceB,
+      referralGateway = QrFriendsApiGateway(cryptoDeviceB, transport, moshi, nowEpochSecondsProvider = { 1760000000L }),
+      moshi = moshi,
+    )
+
+    try {
+      runBlocking {
+        val reg = repoA.registerAccount("backup.user", "Backup", "SenhaForte#123", "0333", null) as AuthActionOutcome.Success
+        repoA.submitFiscalScan(validNfceKey("4040"), purchaseCentsOverride = 50_000L)
+        val exp = repoA.exportEncryptedBackup("BackupPass#999") as com.example.data.local.BackupOperationOutcome.ExportReady
+
+        // Nenhuma menção a chave privada ECDSA ou alias privado em claro
+        assertFalse(exp.encryptedEnvelopeJson.contains("PRIVATE KEY"))
+
+        assertTrue(repoB.importEncryptedBackup(exp.encryptedEnvelopeJson, "Incorrect#999") is com.example.data.local.BackupOperationOutcome.Failure)
+        val imp = repoB.importEncryptedBackup(exp.encryptedEnvelopeJson, "BackupPass#999")
+        assertTrue(imp is com.example.data.local.BackupOperationOutcome.Imported)
+        val restoredAcct = db2.accountDao().getById(reg.accountId)!!
+        assertEquals("0333", restoredAcct.referralId)
+        assertEquals(RemoteRegistrationStatus.REGISTERED.name, restoredAcct.remoteRegistrationStatus)
+        val alias = restoredAcct.remoteKeyAlias!!
+        assertEquals(cryptoDeviceA.getSec1Base64UrlOrNull(alias), cryptoDeviceB.getSec1Base64UrlOrNull(alias))
+        assertTrue(repoB.syncReferrals(force = true) is com.example.data.local.RemoteSyncTriggerOutcome.Synced)
+        assertTrue(db2.walletDao().getWallet(reg.accountId)!!.qrCoinBalance > 0L)
+      }
+    } finally {
+      db1.close()
+      db2.close()
+    }
+  }
+
+  @Test
   fun `21a_compose_ui_shows_auth_id_check_and_referrer_status_honestly`() {
     var checkedId: String? = null
 

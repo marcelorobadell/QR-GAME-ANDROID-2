@@ -733,7 +733,7 @@ fun FriendsScreen(
         if (isKeyLost) {
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Conta restaurada sem a chave ECDSA privada do aparelho original (protegida no Android Keystore). Saldos, notas e histórico locais foram preservados, mas a sincronização remota com esta ID exige o aparelho original.",
+            text = "Conta restaurada sem chave ECDSA válida. Saldos e histórico locais foram preservados. Para sincronizar, restaure um backup integral com a chave vigente ou use a instalação que ainda possui essa chave.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.dangerCoral,
             modifier = Modifier.testTag("friends_key_lost_banner"),

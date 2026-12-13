@@ -583,7 +583,7 @@ class LocalEcosystemRepository(
           id = "not-${UUID.randomUUID().toString().take(8)}",
           accountId = accountId,
           title = "Conta Criada • ID $chosenReferralId",
-          message = "Sua carteira local está ativa. Exporte backups criptografados periodicamente (a chave ECDSA do aparelho não vai no backup).",
+          message = "Sua carteira local está ativa. Exporte backups criptografados periodicamente. Guarde o arquivo e a senha com segurança.",
           categoryLabel = "Segurança",
           timeAgoLabel = "Agora",
           isUnread = true,
@@ -2415,8 +2415,17 @@ class LocalEcosystemRepository(
         "Escolha uma senha de backup com pelo menos ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres.",
       )
     }
-    val snapshot = runCatching { buildBackupSnapshot(accountId) }.getOrNull()
-      ?: return@withContext BackupOperationOutcome.Failure("Falha ao ler dados locais da conta.")
+    val snapshot = syncMutex.withLock {
+      runCatching { database.withTransaction { buildBackupSnapshot(accountId) } }.getOrNull()
+    } ?: return@withContext BackupOperationOutcome.Failure("Falha ao ler dados locais ou rotação pendente. Sincronize antes de exportar.")
+    if (qrFriendsCrypto.supportsPortableKeys && snapshot.account.wasRemotelyRegistered &&
+      snapshot.account.portableEcdsaKey == null &&
+      snapshot.account.remoteKeyAlias?.let { qrFriendsCrypto.hasKey(it) } == true) {
+      return@withContext BackupOperationOutcome.Failure("Chave antiga não exportável. No QR Friends, rotacione a chave e exporte novamente.")
+    }
+    if (snapshot.account.portableEcdsaKey != null && passphrase.length < 12) {
+      return@withContext BackupOperationOutcome.Failure("Use pelo menos 12 caracteres na senha do backup integral.")
+    }
 
     val json = backupSnapshotAdapter.toJson(snapshot)
     val encryptedEnvelope = cryptoVault.encryptBackupJson(json, passphrase, nowEpochMsProvider())
@@ -2443,23 +2452,32 @@ class LocalEcosystemRepository(
       }
 
       val acctDto = snapshot.account
+      if (snapshot.schemaVersion !in 1..2) return@withContext BackupOperationOutcome.Failure("Versão de backup incompatível.")
       val nowMs = nowEpochMsProvider()
 
-      database.withTransaction {
+      val restored = syncMutex.withLock { database.withTransaction {
         // Evita colisão de username ou referralId com outra conta local distinta
         val sameUsername = database.accountDao().getByUsername(acctDto.username)
         if (sameUsername != null && sameUsername.accountId != acctDto.accountId) {
-          database.accountDao().deleteById(sameUsername.accountId)
+          return@withTransaction false
         }
         val sameRef = database.accountDao().getByReferralId(acctDto.referralId)
         if (sameRef != null && sameRef.accountId != acctDto.accountId) {
-          database.accountDao().deleteById(sameRef.accountId)
+          return@withTransaction false
         }
 
-        // Limpa registros anteriores dessa accountId antes de restaurar integralmente
-        clearAccountTables(acctDto.accountId)
-
         val expectedAlias = acctDto.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(acctDto.accountId)
+        val existingAccount = database.accountDao().getById(acctDto.accountId)
+        if (existingAccount?.pendingRotationKeyAlias != null) return@withTransaction false
+        if (existingAccount != null && existingAccount.remoteKeyAlias?.let { qrFriendsCrypto.hasKey(it) } == true &&
+          existingAccount.remotePublicKeyBase64 != acctDto.remotePublicKeyBase64) return@withTransaction false
+        if (acctDto.portableEcdsaKey != null) {
+          val expectedPublic = acctDto.remotePublicKeyBase64 ?: return@withTransaction false
+          if (!qrFriendsCrypto.restorePortableKey(expectedAlias, acctDto.portableEcdsaKey, expectedPublic)) {
+            return@withTransaction false
+          }
+        }
+        clearAccountTables(acctDto.accountId)
         val localPubOnDevice = qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias)
         val restoredRemoteStatus: String
         val restoredKeyAlias: String?
@@ -2473,7 +2491,7 @@ class LocalEcosystemRepository(
           } else {
             restoredRemoteStatus = RemoteRegistrationStatus.KEY_LOST.name
             restoredKeyAlias = null
-            restoredSyncError = "Chave ECDSA do aparelho original não é exportada no backup portátil."
+            restoredSyncError = "Backup antigo ou somente local: chave ECDSA privada indisponível."
           }
         } else {
           restoredRemoteStatus = RemoteRegistrationStatus.NOT_REGISTERED.name
@@ -2666,6 +2684,14 @@ class LocalEcosystemRepository(
           },
         )
 
+        snapshot.referralEvents.forEach { e ->
+          database.referralEventDao().insertIgnore(LocalReferralEventEntity(
+            rowId = "${acctDto.accountId}:${e.eventId}", accountId = acctDto.accountId,
+            eventId = e.eventId, eventType = e.eventType, role = e.role,
+            referrerId = e.referrerId, refereeId = e.refereeId, remoteCreatedAt = e.remoteCreatedAt,
+            rewardMicros = e.rewardMicros, processedAtEpochMs = e.processedAtEpochMs,
+          ))
+        }
         database.notificationDao().insert(
           LocalNotificationEntity(
             id = "not-${UUID.randomUUID().toString().take(8)}",
@@ -2678,7 +2704,9 @@ class LocalEcosystemRepository(
             createdAtEpochMs = nowMs,
           ),
         )
-      }
+        true
+      } }
+      if (!restored) return@withContext BackupOperationOutcome.Failure("Backup rejeitado: conflito de conta, chave ou rotação pendente. Dados existentes preservados.")
 
       activeAccountId.value = acctDto.accountId
       BackupOperationOutcome.Imported(
@@ -2720,7 +2748,9 @@ class LocalEcosystemRepository(
   private suspend fun buildBackupSnapshot(accountId: String): LocalBackupSnapshot {
     val acct = database.accountDao().getById(accountId) ?: error("Conta não encontrada")
     val wal = database.walletDao().getWallet(accountId) ?: error("Carteira não encontrada")
+    check(acct.pendingRotationKeyAlias.isNullOrBlank())
     return LocalBackupSnapshot(
+      schemaVersion = 2,
       exportedAtEpochMs = nowEpochMsProvider(),
       account = BackupAccountDto(
         accountId = acct.accountId,
@@ -2743,9 +2773,10 @@ class LocalEcosystemRepository(
         activeEffectName = acct.activeEffectName,
         advancedAnalyticsUnlocked = acct.advancedAnalyticsUnlocked,
         createdAtEpochMs = acct.createdAtEpochMs,
-        wasRemotelyRegistered = acct.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name,
+        wasRemotelyRegistered = acct.remoteRegistrationStatus in setOf(RemoteRegistrationStatus.REGISTERED.name, RemoteRegistrationStatus.KEY_LOST.name),
         remotePublicKeyBase64 = acct.remotePublicKeyBase64,
         remoteKeyAlias = acct.remoteKeyAlias,
+        portableEcdsaKey = acct.remoteKeyAlias?.let { qrFriendsCrypto.exportPortableKey(it) },
       ),
       wallet = BackupWalletDto(
         qrCoinBalance = wal.qrCoinBalance,
@@ -2821,6 +2852,9 @@ class LocalEcosystemRepository(
           dayKey = it.dayKey,
           createdAtEpochMs = it.createdAtEpochMs,
         )
+      },
+      referralEvents = database.referralEventDao().listByAccount(accountId).map {
+        BackupReferralEventDto(it.eventId, it.eventType, it.role, it.referrerId, it.refereeId, it.remoteCreatedAt, it.rewardMicros, it.processedAtEpochMs)
       },
       referrals = database.referralDao().listByOwner(accountId).map {
         BackupReferralDto(
