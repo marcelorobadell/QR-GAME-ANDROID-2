@@ -30,7 +30,7 @@
 ## 5. Preparação para publicação (pendente)
 
 - Revisão final de segurança, privacidade, Google Play e AdMob/UMP; confirmar implementação dos SDKs e regras efetivas no código, sem pressupor ativação.
-- Revisar configuração release, assinatura e gerar AAB assinado após autorização. Nenhuma publicação foi realizada.
+- Revisar configuração release, assinatura e gerar AAB assinado após autorização. Proprietário confirmou em 14/12/2026: nenhum AAB gerado e nenhum envio à Play Store. Etapa de publicação não iniciada.
 - A aprovação funcional relatada não representa aprovação oficial do Google Play nem validação de todos os módulos.
 
 ## 6. Auditoria de segurança — 14/12/2026
@@ -42,3 +42,6 @@ Primeira rodada registrada em [19 — Auditoria de Segurança](19%20-%20AUDITORI
 - 01.08/09 portabilidade/revogação e retenção; 01.11/12 Worker/replay/rate limit; 01.13 dependências/advisories/Lint/release; 01.14/16 cobertura/evidência residual; 01.17 não homologado.
 - Validação física pontual de biometria/inatividade, proteção/compatibilidade de backup, câmera/galeria/duplicidade e fluxo fiscal/loja. Não repetir instalação, navegação e restauração aprovadas por relato sem justificativa.
 - Política/canal, controlador, declarações Play, assinatura e AAB a comprovar; SDK Ads/UMP e leitura automática fiscal não implementados. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+## Situação de publicação confirmada pelo proprietário — 14/12/2026
+O QR Game deste repositório ainda não foi enviado à Google Play Store e nenhum AAB foi gerado, conforme declaração expressa do proprietário. Classificar geração de AAB, envio, revisão e publicação como NÃO INICIADOS, e declarações definitivas de release como etapa futura, não como evidência histórica perdida. A hipótese de atualização da ficha de outro aplicativo (QR Studio) é apenas condicional e não representa publicação deste projeto. Não solicitar acesso ao Play Console nem gerar AAB exclusivamente para atualizar documentação. A verificação da hospedagem pública da política e do canal de exclusão é independente do envio e permanece sem comprovação. A principal informação técnica externa necessária para completar a reconciliação do estado atual é o código e configuração não secreta do Worker efetivamente implantado, com versão e resultados de testes já existentes. Não confundir documentação atualizada com conclusão das pendências de implementação ou homologação. Nenhuma publicação autorizada.
