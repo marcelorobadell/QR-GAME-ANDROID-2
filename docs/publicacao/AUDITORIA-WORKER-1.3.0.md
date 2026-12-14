@@ -14,3 +14,6 @@
 
 ## Portão de homologação
 Solicitar ao agente Cloudflare revisão do código e contrato, isolamento do Durable Object e armazenamento/credenciais de staging (sem capacidade de gravar produção quando possível), testes T01–T20 e regressões adversariais: falha após tombstone e retry, cache sem autenticação e colisões de endpoint, recadastro/rotação concorrente, exclusões sucessivas, replay de backups, compatibilidade Android e titularidade externa. Evidência individual e código/contrato revisados sem segredos. Nenhum teste real executado nesta rodada. Não realizar deploy nem excluir contas reais. Integração Android de exclusão remota fica bloqueada até contrato seguro e evidência. 02.02 parcialmente aprovado apenas no componente local.
+
+## Referência de continuidade documental
+Os oito impedimentos e o resultado declarado 0/20 permanecem históricos do candidato recebido, não resultados do Worker implantado. O teste físico 02.02 registrado em EXCLUSAO-DE-CONTA.md reprovou exclusão integral do APK então instalado; não constitui teste deste candidato. Não repetir exclusão sem novo contrato seguro e integração autorizada. Não se dispõe de evidência independente de deploy ou execução dos T01–T20 nesta atualização. [Estado atual](../20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

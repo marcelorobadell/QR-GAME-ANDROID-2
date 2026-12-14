@@ -54,7 +54,7 @@ Checklist mínimo docs/12 (distinto): 01.01 instalação/abertura aprovado; 01.0
 | 02.05 | Sem evidência suficiente | Play Console, pacote, versionCode, chave upload; não publicar |
 
 ## Inventário e limitações
-24 Markdown identificados e 1 HTML. Leitura/triagem documental e confronto focal de segurança/exclusão/API/scanner/ads/manifesto/Gradle/CI; não declarar confronto individual exaustivo. Design, economia, infraestrutura legada, todas as suítes individuais e evidências externas não integralmente confrontados. HTML de publicação inspecionado parcialmente, preservado. Históricos 18/19/16 preservados. Atualizados 18 Markdown existentes; criado este documento.
+24 Markdown identificados e 1 HTML. Leitura/triagem documental e confronto focal de segurança/exclusão/API/scanner/ads/manifesto/Gradle/CI; não declarar confronto individual exaustivo. Design, economia, Ads e recuperação receberam conferência estática complementar (ver abaixo); infraestrutura legada, todas as suítes individuais e evidências externas não integralmente confrontados. HTML de publicação lido, preservado sem publicar. Históricos 18/19/16 preservados. Atualizados 18 Markdown existentes; criado este documento.
 - README.md — atualização pontual; histórico preservado.
 - docs/01 - PROMPT DE CONTINUACAO.md — atualização pontual; histórico preservado.
 - docs/02 - ARQUITETURA.md — atualização pontual; histórico preservado.
@@ -73,9 +73,12 @@ Checklist mínimo docs/12 (distinto): 01.01 instalação/abertura aprovado; 01.0
 - docs/18 - HOMOLOGACAO FISICA 2026-12-13.md — atualização pontual; histórico preservado.
 - docs/19 - AUDITORIA DE SEGURANCA.md — atualização pontual; histórico preservado.
 - docs/publicacao/EXCLUSAO-DE-CONTA.md — atualização pontual; histórico preservado.
-- docs/00, 05, 06, 10 e RECUPERACAO-QR-FRIENDS — triagem, validação detalhada pendente.
-- docs/publicacao/AUDITORIA-WORKER-1.3.0.md — lido; fonte implantada indisponível.
+- docs/00, 05, 06, 10 e RECUPERACAO-QR-FRIENDS — atualizados após conferência estática complementar de configuração, temas, textos, economia, staging Ads e recuperação; homologação não inferida.
+- docs/publicacao/AUDITORIA-WORKER-1.3.0.md — atualizado com referência de continuidade; fonte implantada indisponível.
 - docs/publicacao/qr-game-privacy.html — artefato de publicação preservado.
 
 ## Governança
 Ler este documento, docs/18, 19, 12, 11 e 17 antes de propor testes. Recuperar evidência antes de reexecutar; justificativa individual por alterações diretas/indiretas, dependências, ambiente, exigência formal. Registrar atividade, motivo, arquivos, commit, testes/resultados/evidências, impacto sobre validações e pendências. Não encerrar atividade com documentação obrigatória desatualizada. Prioridade técnica autorizável: exclusão integral 02.02, Worker isolado e integração; depois segurança residual, assinatura, publicação e decisões produto/SDK. Nenhum código alterado por intenção desta auditoria. Auditoria integral pendente de confronto detalhado, evidências externas e relatório CI individual. Não declarar 100%.
+
+## Complemento documental — 14/12/2026
+Referência de documentação anterior 0461f11dccbec9a8de7d91f044699155bec9cc75; código auditado continua e371f69. Conferência de EconomyRulesConfig.kt, EconomyModels.kt, Color.kt, Theme.kt, Type.kt, CurrencyVisuals.kt, SplashOnboardingScreens.kt, AdMobCoordinator.kt, app/build.gradle.kts e PortableEcdsaKeyProvider.kt. Confirmados: regras econômicas e catálogo; ofertas demonstrativas apenas debug; tokens e fontes, textos do onboarding; Ads staging sem SDK e configurações padrão por formato; armazenamento ECDSA portátil e limites KDF/backup. A política HTML foi lida integralmente, sem publicação e sem evidência de hospedagem/canal operacional. Foram atualizados os seis Markdown restantes do inventário inicial e este documento central; total acumulado 24 Markdown preexistentes atualizados e um novo. Não confundir cobertura dos arquivos com comprovação exaustiva de cada item. Permanecem limitações externas e evidências individuais não recuperadas; nenhuma necessidade de repetir testes só para atualizar documentos.
