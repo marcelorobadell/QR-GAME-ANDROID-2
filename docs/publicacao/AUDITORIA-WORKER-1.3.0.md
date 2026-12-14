@@ -68,3 +68,6 @@ Não há evidência de exploração real. 01.11: análise estática realizada, a
 
 ## 14/12/2026 — Candidato revisado v1.3.1
 A etapa 03 autorizada produziu código candidato com alterações rastreáveis na [matriz CW e contrato revisado](../../cloudflare-worker/CONTRATO-CANDIDATO.md). A auditoria acima permanece registro histórico do v1.3.0. Novo candidato não homologado: não foram executados testes de runtime nem deploy. Bloqueios de reutilização de ID, compatibilidade dos eventos/Android, configuração de staging, titularidade externa e retenção permanecem explícitos. Nenhum achado deve ser encerrado como aprovado sem evidência da etapa correspondente.
+
+## 14/12/2026 — Evidência simulada v1.3.1
+[Relatório da etapa 04](../../cloudflare-worker/tests/RESULTADO-ETAPA-04.md): 39 aprovações simuladas, uma reprovação X20 e um não executado T15; run 49357989566. X20 confirma revogação mas falha em reconciliação de backup pré-rotação (409 IDENTITY_CHANGED). Não remover verificação de identidade sem prova de geração; preservar X04. T15 política pendente; integração, staging, configuração, privacidade e atendimento não homologados. A auditoria original v1.3.0 permanece histórica; nenhuma correção adicional nesta etapa.
