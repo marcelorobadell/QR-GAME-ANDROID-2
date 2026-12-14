@@ -30,3 +30,7 @@ Mudança de CI aplicada; confirmar a execução e existência do artefato antes 
 - Commit de código: `982068b9a685df05fbd6b7ee7eb2ce05a22d558f` em main (fast-forward a partir de develop).
 - [Run 49122347198](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49122347198) e [run 49158676776](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49158676776): sucesso confirmado; assembleDebug, assinatura, upload APK e suíte de testes aprovados. Artefato main APK: [16694548829](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49158676776/artifacts/16694548829).
 - APK debug não equivale a AAB release; assinatura de produção não foi gerada nem verificada nesta etapa.
+
+## Anotação 001 — 14/12/2026
+
+Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. [Artefato APK debug 16717331817](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682/artifacts/16717331817). Sem AAB release ou publicação nesta etapa.

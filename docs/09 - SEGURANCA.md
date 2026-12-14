@@ -42,3 +42,5 @@
 ## 4. Localização da rotação (Anotação 001, 14/12/2026)
 
 A ação manual está em Configurações → Segurança, com confirmação explícita e orientação para exportar novo backup após sucesso. QR Friends conserva apenas ações de registro/sincronização e informações de estado. A lógica de rotação e seu feedback permanecem no mesmo ViewModel/repositório; não houve mudança no Worker.
+
+Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. A aprovação refere-se à interface solicitada, não substitui revisão de segurança ou testes adicionais de recuperação e revogação.

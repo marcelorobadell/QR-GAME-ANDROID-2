@@ -6,10 +6,11 @@ Aplicativo Android nativo (Kotlin + Jetpack Compose) de economia virtual interna
 
 > **Estado Atual do Projeto (QR Friends + backup integral homologado em 2026-12-13):** Arquitetura **Local-First** no módulo Android (`app/`), preservando o Design System exclusivo, a economia virtual 100% interna (`QR-COIN → conversão interna → U$-D → Carteira Virtual → QR Store` e `QR-XP` para progressão/AdMob) e a integração definitiva do **QR Friends** conectada ao Worker `qr-game-api` v1.2.0 (`https://qr-game-api.dietasmilenares.workers.dev`) com autenticação criptográfica **ECDSA P-256 (`QRGAME-V1`)** e regras econômicas definitivas (`5 U$-D` para indicador e indicado). **O aplicativo não depende de VPS dedicada, backend Laravel, MySQL remoto ou painel administrativo web para funcionar** (`backend/` permanece em disco apenas como legado desacoplado).
 
-## Estado da homologação (13/12/2026)
+## Estado da homologação (atualizado em 14/12/2026)
 
 - Nove testes do roteiro QR Friends concluídos e aprovados segundo relato do proprietário; teste 09 reexecutado após correção do backup.
 - Código homologado `982068b9a685df05fbd6b7ee7eb2ce05a22d558f` consolidado em `main` por fast-forward. [CI de homologação](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49122347198) e [CI pós-consolidação](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49158676776) concluídos com sucesso (APK debug, assinatura e testes).
+- Anotações 001 (rotação em Configurações → Segurança) e 002 (backup integral) concluídas e aprovadas nos cenários homologados. Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026.
 - Ainda não liberado para produção: segurança, privacidade/termos, Google Play, AdMob/UMP, AAB release e pendências do produto (ver docs/14).
 - U$-D é unidade virtual própria, sem equivalência ou conversão em dinheiro real.
 

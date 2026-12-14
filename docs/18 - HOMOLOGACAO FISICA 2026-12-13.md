@@ -24,7 +24,7 @@
 
 ## Anotações do bloco
 
-- 001 — Transferir Rotacionar Chave de QR Friends para Configurações → Segurança. Pendente, sem implementação neste lote.
+- 001 — Transferir Rotacionar Chave de QR Friends para Configurações → Segurança. Pendente em 13/12; concluída e aprovada em 14/12 conforme atualização abaixo.
 - 002 — Backup integral com identidade criptográfica. Implementado e aprovado no cenário do teste 09; ver [recuperação](RECUPERACAO-QR-FRIENDS.md).
 
 ## Limites e próximos passos
@@ -33,4 +33,4 @@ A aprovação não equivale a release de produção. Revisar segurança de chave
 
 ## Atualização posterior — 14/12/2026
 
-Anotação 001 implementada: Rotacionar Chave agora em Configurações → Segurança. A aprovação original de 13/12 permanece histórica; a alteração de interface requer revalidação física específica. Nenhuma nova aprovação manual é presumida.
+Anotação 001 implementada: Rotacionar Chave agora em Configurações → Segurança. Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. A aprovação original dos nove testes em 13/12 permanece histórica; não se presume execução de novos cenários criptográficos além da aprovação da alteração informada.

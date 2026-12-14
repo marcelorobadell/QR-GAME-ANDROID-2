@@ -26,9 +26,9 @@ Status válidos: `Concluído` | `Implementado e não testado` | `Parcialmente im
 
 - Implementação `982068b9a685df05fbd6b7ee7eb2ce05a22d558f`: provedor portátil, snapshot v2, proteção de conflitos e teste adicional de recuperação. [CI develop](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49122347198) e [CI main](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49158676776) aprovados.
 - Consolidação fast-forward em main, preservando develop e histórico. Sem publicação ou mudança de Worker.
-- Anotação 001: mover Rotacionar Chave para Configurações → Segurança — pendente. Anotação 002: backup integral — implementada e aprovada no teste 09.
+- Anotação 001: mover Rotacionar Chave para Configurações → Segurança — pendente na data deste registro, posteriormente concluída em 14/12/2026. Anotação 002: backup integral — implementada e aprovada no teste 09.
 - Detalhes e limites: [homologação](18%20-%20HOMOLOGACAO%20FISICA%202026-12-13.md).
 
 ## 14/12/2026 — Anotação 001
 
-Transferência da ação Rotacionar Chave de QR Friends para Configurações → Segurança. Mantidos ViewModel, repositório, protocolo remoto, mensagens de resultado e ressincronização. Incluídos confirmação/cancelamento, orientação de backup e proteção contra acionamento sem registro/chave ou durante sincronização. Testes Compose adicionados; CI e homologação física da nova interface pendentes.
+Transferência da ação Rotacionar Chave de QR Friends para Configurações → Segurança. Mantidos ViewModel, repositório, protocolo remoto, mensagens de resultado e ressincronização. Incluídos confirmação/cancelamento, orientação de backup e proteção contra acionamento sem registro/chave ou durante sincronização. Testes Compose adicionados e aprovados no CI. Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. Anotação 001 encerrada.

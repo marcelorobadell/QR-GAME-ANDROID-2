@@ -33,4 +33,4 @@
 - **Segurança (`security`):** Diagnóstico do cofre local (sessão, auto-lock, integridade HMAC-SHA256, `RULE_VERSION`, limitações locais transparentes) e **Excluir Conta Local Definitivamente (LGPD)** com confirmação. Inclui **Rotacionar Chave** (`/v1/auth/rotate-key`) com explicação contextual, confirmação, estado de recuperação e aviso de novo backup.
 - **Suporte (`support`), Termos (`terms`) e Privacidade (`privacy`):** Conteúdo adaptado ao modelo Local-First; textos jurídicos definitivos seguem pendentes de homologação em `docs/14`.
 
-**Anotação 001:** ação de rotação transferida para Configurações → Segurança; revalidação física da nova interface pendente. Após rotação gerar novo backup.
+**Anotação 001:** ação de rotação transferida para Configurações → Segurança; nova interface aprovada pelo proprietário em 14/12/2026; CI aprovado. Após rotação gerar novo backup.
