@@ -656,6 +656,7 @@ class LocalEcosystemRepository(
       if (!valid) {
         return@withContext AuthActionOutcome.Failure("Usuário ou senha inválidos.")
       }
+      upgradePasswordHashIfNeeded(account, password)
       activeAccountId.value = account.accountId
       AuthActionOutcome.Success(
         accountId = account.accountId,
@@ -667,13 +668,29 @@ class LocalEcosystemRepository(
   suspend fun verifyPasswordForAccount(accountId: String, password: String): Boolean =
     withContext(Dispatchers.IO) {
       val account = database.accountDao().getById(accountId) ?: return@withContext false
-      cryptoVault.verifyPassword(
+      val verified = cryptoVault.verifyPassword(
         password = password,
         expectedSaltBase64 = account.passwordSaltBase64,
         expectedHashBase64 = account.passwordHashBase64,
         iterations = account.passwordIterations,
       )
+      if (verified) upgradePasswordHashIfNeeded(account, password)
+      verified
     }
+
+  private suspend fun upgradePasswordHashIfNeeded(account: LocalAccountEntity, password: String) {
+    if (account.passwordIterations >= LocalCryptoVault.PBKDF2_ITERATIONS) return
+    val upgraded = cryptoVault.hashPassword(password)
+    database.withTransaction {
+      val current = database.accountDao().getById(account.accountId) ?: return@withTransaction
+      if (current.passwordHashBase64 == account.passwordHashBase64 &&
+        current.passwordSaltBase64 == account.passwordSaltBase64 &&
+        current.passwordIterations == account.passwordIterations) {
+        database.accountDao().update(current.copy(passwordSaltBase64 = upgraded.saltBase64,
+          passwordHashBase64 = upgraded.hashBase64, passwordIterations = upgraded.iterations))
+      }
+    }
+  }
 
   suspend fun getAccountSummary(accountId: String): LocalAccountEntity? = withContext(Dispatchers.IO) {
     database.accountDao().getById(accountId)

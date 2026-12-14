@@ -181,6 +181,41 @@ internal fun LocalBackupSnapshot.hasConsistentEconomy(): Boolean = runCatching {
     totals[entry.unitName] = requireNotNull(totals[entry.unitName]).add(signed)
   }
   require(balances.all { (unit, balance) -> totals[unit] == java.math.BigInteger.valueOf(balance) })
+  // Verify that ledger transitions admit a complete chain from zero to the claimed balance,
+  // including legitimate records with equal timestamps. Never rely on timestamp tie ordering.
+  for ((unit, finalBalance) in balances) {
+    val outgoing = mutableMapOf<Long, java.util.ArrayDeque<Long>>()
+    var count = 0
+    for (entry in ledger) {
+      if (entry.unitName != unit) continue
+      val before = if (entry.directionName == "CREDIT") Math.subtractExact(entry.balanceAfterRaw, entry.amountRaw)
+        else Math.addExact(entry.balanceAfterRaw, entry.amountRaw)
+      require(before >= 0L)
+      outgoing.getOrPut(before) { java.util.ArrayDeque() }.addLast(entry.balanceAfterRaw)
+      count++
+    }
+    val degree = mutableMapOf<Long, Long>()
+    for ((from, targets) in outgoing) {
+      degree[from] = (degree[from] ?: 0L) + targets.size
+      for (to in targets) degree[to] = (degree[to] ?: 0L) - 1L
+    }
+    require(degree.all { (node, diff) ->
+      diff == (if (node == 0L) 1L else 0L) - (if (node == finalBalance) 1L else 0L)
+    })
+    val stack = java.util.ArrayDeque<Long>()
+    stack.addLast(0L)
+    var traversed = 0
+    var firstFinished: Long? = null
+    while (stack.isNotEmpty()) {
+      val next = outgoing[stack.peekLast()]?.pollFirst()
+      if (next != null) { stack.addLast(next); traversed++ }
+      else {
+        val finished = stack.removeLast()
+        if (firstFinished == null) firstFinished = finished
+      }
+    }
+    require(traversed == count && firstFinished == finalBalance)
+  }
   val entries = ledger.associateBy { it.idempotencyKey }
   fun matches(key: String, unit: String, direction: String, amount: Long): Boolean =
     entries[key]?.let { it.unitName == unit && it.directionName == direction && it.amountRaw == amount } == true

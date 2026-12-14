@@ -420,7 +420,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   fun unlockWithBiometricsSucceeded() {
     launchSafe {
       val session = localAuthStore.currentSession()
-      if (!session.activeAccountId.isNullOrBlank()) {
+      if (!session.activeAccountId.isNullOrBlank() && session.biometricEnabled &&
+        session.remainingLockoutSeconds() == 0L && biometricAvailability == BiometricAvailability.AVAILABLE) {
         localAuthStore.unlockSession()
         _feedbackMessage.value = "Sessão desbloqueada por biometria."
         triggerBackgroundReferralSync(force = true)
