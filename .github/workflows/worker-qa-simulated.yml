@@ -1,0 +1,25 @@
+name: Worker simulated security tests (QA only)
+on:
+  push:
+    branches: [qa/security-hardening-20261214]
+    paths:
+      - 'cloudflare-worker/worker.js'
+      - 'cloudflare-worker/tests/**'
+      - '.github/workflows/worker-qa-simulated.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulated:
+    if: github.ref == 'refs/heads/qa/security-hardening-20261214'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Execute simulated Worker suite (no deployment)
+        run: node --test --test-concurrency=1 cloudflare-worker/tests/worker.test.mjs
