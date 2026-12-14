@@ -22,3 +22,7 @@ Produção lida por commit imutável 0a0a9b71e3ca16b43805ec554d48abf7974e334f, b
 
 ## Estado
 4/12 integralmente concluídas (10.01, 10.02, 10.03, 10.07), 5 em andamento (10.04, 10.05, 10.06, 10.08, 10.09), 3 não iniciadas (10.10–10.12). Não publicar. Priorizar intervenção indispensável do proprietário na assinatura/destino de release, decisão residual do teste 15 e portões de privacidade/backup/segurança. A autorização desta rodada não abrange promoção de código nem operações administrativas de exclusão.
+
+
+## Encerramento 10.04 — aceite formal do proprietário (14/12/2026)
+O proprietário confirmou que o teste 15 já havia sido realizado e determinou expressamente classificá-lo como concluído. Aceite formal registrado; não repetir o teste. A última consulta ao registro privado de homologação (blob bad588293de09d7cfc65dcdf005651f50bb1df91) ainda mostrou a conta fictícia residual ativa, sem indicador ou eventos vinculados. Encerramento por aceite da exceção de homologação, não por comprovação de nova exclusão remota; nenhuma alteração administrativa no registro ou na produção. 10.04 concluída. Progresso vigente: 5/12 concluídas (10.01–10.04 e 10.07); 4 em andamento (10.05, 10.06, 10.08, 10.09); 3 não iniciadas (10.10–10.12). Próxima prioridade 10.05. Por decisão expressa do proprietário, assinatura definitiva e geração/validação do AAB ficam para a fase final antes do envio ao Google Play; não gerar agora. Preservar a chave existente e não solicitar segredos pelo chat. Não publicar nem implantar o candidato sem autorização específica.
