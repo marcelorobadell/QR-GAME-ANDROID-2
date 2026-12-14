@@ -32,3 +32,7 @@
 - Revisão final de segurança, privacidade, Google Play e AdMob/UMP; confirmar implementação dos SDKs e regras efetivas no código, sem pressupor ativação.
 - Revisar configuração release, assinatura e gerar AAB assinado após autorização. Nenhuma publicação foi realizada.
 - A aprovação funcional relatada não representa aprovação oficial do Google Play nem validação de todos os módulos.
+
+## 6. Auditoria de segurança — 14/12/2026
+
+Primeira rodada registrada em [19 — Auditoria de Segurança](19%20-%20AUDITORIA%20DE%20SEGURANCA.md). SEC-001 a SEC-004 são prioritários antes da publicação; SEC-005 a SEC-009 também permanecem abertos. Correções, testes adversariais de integração, auditoria interna do Worker v1.2.0, análise de dependências e AAB release pendentes. Não confundir CI verde ou homologação funcional com encerramento de segurança.

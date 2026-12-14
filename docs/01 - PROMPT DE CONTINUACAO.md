@@ -11,6 +11,10 @@ Este documento permite retomar o desenvolvimento exatamente do ponto atual sem p
 - **Anotação 001:** concluída e aprovada. A ação Rotacionar Chave está em Configurações → Segurança, com confirmação/cancelamento, estado da chave e aviso de novo backup. Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. A anotação 002 (backup integral) foi aprovada no teste 09 em 13/12. Não reabrir essas tarefas como pendências sem evidência de regressão.
 - **Baseline:** branch principal `main`, código homologado `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; os commits documentais posteriores não alteram o código executável. `develop` permanece preservada como referência anterior à Anotação 001. Não realizar merge reverso ou exclusão sem autorização.
 
+## Auditoria de segurança — primeira rodada registrada em 14/12/2026
+
+Consultar obrigatoriamente [19 — Auditoria de Segurança](19%20-%20AUDITORIA%20DE%20SEGURANCA.md). Nove achados SEC-001 a SEC-009, quatro de prioridade alta preliminar (integridade do backup, isolamento entre contas, HMAC e validação da autenticação remota). Nenhuma correção de segurança foi aplicada nesta rodada. CI da baseline `233f8c9b79441277d26610400802bb1feda4ab3c` aprovado, sem equivaler a auditoria final. Worker v1.2.0, dependências transitivas e AAB release ainda exigem revisão. Retomar pela validação e correção autorizada dos achados, sem repetir tarefas homologadas sem motivo de regressão.
+
 ## Próximas Etapas Autorizáveis (ver docs/14)
 1. Revisar segurança do backup, consistência de restauração, assinatura release, privacidade, conformidade Google Play e AdMob/UMP; não confundir o roteiro QR Friends aprovado com homologação universal.
 2. Resolver pendências de produto/SDKs mediante autorização. Anotações 001 e 002 encerradas nos cenários aprovados; manter testes de regressão.

@@ -51,3 +51,7 @@ Aplicativo Android nativo (Kotlin + Jetpack Compose) de economia virtual interna
 - **Monetização Modular (Google AdMob):** `AdMobCoordinator` + `StagingAdMobSdkBridge` (6 formatos, consentimento UMP, cooldown, cota diária hidratada no Room, deduplicação local de `ad_network_tx_id`, IDs oficiais de teste e recompensa travada exclusivamente em `QR-XP`)
 - **Legado Desacoplado em Disco:** `backend/` preservado no repositório apenas como histórico/legado da fase anterior, sem qualquer acoplamento no código Android nem dependência operacional
 - **Testes Automatizados (`10` suítes JVM + Robolectric SDK 24–36):** `QrFriendsIntegrationTest`, `StartupMigrationAndCrashAuditTest`, `EconomyMathTest`, `QrXpAndTechFoundationTest`, `NfeQrParserAndFiscalScanTest`, `EconomyGamificationAndFriendsTest`, `AdMobAndRewardsStoreTest`, `LocalFirstArchitectureTest`, `ExampleRobolectricTest` e `ExampleUnitTest` (suíte aprovada no CI pós-consolidação; contagem atual não aferida nesta revisão)
+
+## Auditoria pré-publicação — 14/12/2026
+
+Primeira rodada registrada em [19 — Auditoria de Segurança](docs/19%20-%20AUDITORIA%20DE%20SEGURANCA.md), com nove achados abertos e quatro de prioridade alta preliminar. Segurança final, conformidade e AAB release ainda pendentes. Nenhuma correção de segurança aplicada nesta rodada.

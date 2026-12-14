@@ -32,3 +32,7 @@ Status válidos: `Concluído` | `Implementado e não testado` | `Parcialmente im
 ## 14/12/2026 — Anotação 001
 
 Transferência da ação Rotacionar Chave de QR Friends para Configurações → Segurança. Mantidos ViewModel, repositório, protocolo remoto, mensagens de resultado e ressincronização. Incluídos confirmação/cancelamento, orientação de backup e proteção contra acionamento sem registro/chave ou durante sincronização. Testes Compose adicionados e aprovados no CI. Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. Anotação 001 encerrada.
+
+## 14/12/2026 — Auditoria de segurança (primeira rodada)
+
+Análise estática e conferência de CI registradas em [19 — Auditoria de Segurança](19%20-%20AUDITORIA%20DE%20SEGURANCA.md), achados SEC-001 a SEC-009 abertos. Esta etapa é documental; correções e testes de regressão específicos não iniciados.
