@@ -17,3 +17,23 @@ Solicitar ao agente Cloudflare revisão do código e contrato, isolamento do Dur
 
 ## Referência de continuidade documental
 Os oito impedimentos e o resultado declarado 0/20 permanecem históricos do candidato recebido, não resultados do Worker implantado. O teste físico 02.02 registrado em EXCLUSAO-DE-CONTA.md reprovou exclusão integral do APK então instalado; não constitui teste deste candidato. Não repetir exclusão sem novo contrato seguro e integração autorizada. Não se dispõe de evidência independente de deploy ou execução dos T01–T20 nesta atualização. [Estado atual](../20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+## Recebimento e reconciliação do ZIP original — 14/12/2026
+Fonte: QR-Game-Cloudflare-Worker-v1.3.0.zip, fornecido pelo proprietário. Cinco arquivos abertos e lidos; nenhum wrangler.toml, wrangler.jsonc ou fonte original v1.2.0 incluído. Identificação SHA-256 dos arquivos recebidos:
+
+| Arquivo | Bytes | SHA-256 |
+|---|---:|---|
+| worker.js | 39473 | f1c198a15e50efac123a7276e48f7b3f5799e25a44e1cbd98f74d189e4931c8e |
+| API.md | 6973 | 1a13ab650bfee93f0475b6fb20b0e550edb2a958b25596e038b94958043aae7b |
+| ANDROID_INTEGRATION.md | 10436 | 6e26ebe99f871dad7360c8e1fffe5172fa1072b6596d83f909cf2108e84f7fbe |
+| TEST_PLAN.md | 3622 | 5af7b12fa1b2356a5e21d760d611d6689a17b8bd12283a0852680b2c663473da |
+| REPORT.md | 8147 | a78f0607d52aef103c06e4a08f16992c43f0f413fd1fb58b2a2f194efb8739c6 |
+
+### Estado de infraestrutura informado no relatório original
+REPORT.md §1 declara leitura via API Cloudflare, versão em produção 1.2.0 com 100% de tráfego, deployment criado 12/12/2026 08:50:51 UTC, schema 2, RG_STATE ligado a RegistryState, workers.dev ativo, sem domínio customizado, cron, filas, KV/D1/R2; logs ativos, traces desativados, GITHUB_TOKEN referenciado sem valor. Registro dietasmilenares/json, main, REGISTRY_PATH configurável com padrão qr-game/registry.json; valor efetivo da variável não apresentado. ECDSA P-256/SHA-256, janela ±300s, nonce TTL 900s, idempotência register 24h, rate limit e locks no DO, retries GitHub 409/422. Fonte v1.2.0 de 31.146 bytes descrita no relatório, não incluída no ZIP. Ausência de endpoint de exclusão na v1.2.0 é conclusão do relatório, coerente com teste físico histórico. Relato técnico recebido, não verificação administrativa independente; tentativa de leitura pública GET / indisponível nesta sessão. Não inferir deploy posterior.
+
+### Conferência do candidato com o código recebido
+worker.js:14 declara 1.3.0, :20/:520 caminho padrão/configurável, :989–1133 implementa exclusão e :1206–1211 expõe rota candidata. Os impedimentos anteriores permanecem: :1008–1044 retorna sucesso para tombstone sem distinguir pending; :1064–1069 grava pending antes de mutateRegistry; :1076–1108 remove por ID, anonimiza lados de eventos, não limpa referred_by de terceiros e usa ID na mensagem de commit; :803–817 permite nova chave embora :1022–1028 recuse chave diferente do tombstone; :481–482 fallback do segredo; :1139 e seguintes cache idempotente antes do handler de autenticação. API.md e ANDROID_INTEGRATION.md descrevem o contrato proposto, não comprovam suas garantias; orientação de apagar local em USER_NOT_FOUND segue incompatível com confirmação estrita. TEST_PLAN.md contém 11 casos obrigatórios T01–T11 e 9 adicionais T12–T20; todos NÃO EXECUTADOS. REPORT.md §§3–5 confirma nenhum teste aprovado ou reprovado, sandbox cancelado, staging e deploy pendentes. Não confundir 0/20 executados com 20 reprovações, nem 30/30 históricos de v1.1.1 com aprovação de 1.3.0.
+
+### Lacuna restante
+Obter somente fonte efetivamente implantada e configuração não secreta/versão atual, ou exportação equivalente do Cloudflare, para comprovar a baseline real. Não solicitar repetir a entrega deste ZIP nem os testes Android. Candidato 1.3.0 não homologado, integração de exclusão remota continua bloqueada; nenhuma correção, execução de teste, deploy, alteração de registro, publicação ou upload de código Worker efetuados nesta atualização documental.
