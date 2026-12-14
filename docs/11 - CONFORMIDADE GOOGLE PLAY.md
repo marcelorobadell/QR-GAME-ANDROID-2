@@ -59,3 +59,7 @@ Canal de solicitação externo funcional (página pública com contato ou formul
 - Situação: 02.01/02.02 parcialmente implementados, publicação da política e operação remota pendentes; 02.03 CI/release/Lint; 02.04 correções locais implementadas, validar CI; 02.05 painel e pacote pendentes. Nenhuma publicação ou alteração em produção; manter histórico.
 
 - Revisão da implementação: corrigido escape do símbolo monetário virtual no texto Kotlin PrivacyNotice, mantendo o conteúdo idêntico à política HTML. Revalidar CI do novo commit.
+
+
+## 14/12/2026 — Central pública de políticas de privacidade
+O proprietário criou o repositório público `sistemacodigolucrativo/politicas_de_privacidade`. README inicial no commit `155cec47084b2a3ec2dd446230fc33409eecff3f`; política QR Game Cash copiada integralmente de docs/publicacao/qr-game-privacy.html para [qr-game-cash/index.html](https://github.com/sistemacodigolucrativo/politicas_de_privacidade/blob/main/qr-game-cash/index.html), commit `cda204ede60fb3a270a20f444ec63217dac2bb81`. Leitura posterior confirmou conteúdo idêntico e visibilidade pública. GitHub Pages ainda desativado; habilitar deploy da branch main / (root) e verificar URL HTTPS antes de cadastrar no Play Console. URL pretendida, ainda não validada: https://sistemacodigolucrativo.github.io/politicas_de_privacidade/qr-game-cash/. Não declarar exclusão remota operacional nem conformidade final até validar atendimento/remoção e atualizar política após SDK AdMob. Nenhum código ou registro de produção alterado.
