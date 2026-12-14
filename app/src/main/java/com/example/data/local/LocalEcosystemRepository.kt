@@ -2791,17 +2791,22 @@ class LocalEcosystemRepository(
 
   suspend fun deleteActiveAccountLocally(): Boolean = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value ?: return@withContext false
-    val keyAlias = database.accountDao().getById(accountId)?.remoteKeyAlias
-    database.withTransaction {
-      clearAccountTables(accountId)
-      database.accountDao().deleteById(accountId)
+    syncMutex.withLock {
+      if (activeAccountId.value != accountId) return@withLock false
+      val account = database.accountDao().getById(accountId) ?: return@withLock false
+      database.withTransaction {
+        clearAccountTables(accountId)
+        database.accountDao().deleteById(accountId)
+      }
+      listOfNotNull(account.remoteKeyAlias, account.pendingRotationKeyAlias, qrFriendsCrypto.defaultAlias(accountId))
+        .filter { it.isNotBlank() }.distinct().forEach { qrFriendsCrypto.deleteKey(it) }
+      if (activeAccountId.value == accountId) {
+        activeAccountId.value = null
+        _lastXpEvent.value = null
+        _remoteSyncPhase.value = RemoteSyncPhase.IDLE
+      }
+      true
     }
-    if (!keyAlias.isNullOrBlank()) {
-      qrFriendsCrypto.deleteKey(keyAlias)
-    }
-    qrFriendsCrypto.deleteKey(qrFriendsCrypto.defaultAlias(accountId))
-    activeAccountId.value = null
-    true
   }
 
   private suspend fun clearAccountTables(accountId: String) {

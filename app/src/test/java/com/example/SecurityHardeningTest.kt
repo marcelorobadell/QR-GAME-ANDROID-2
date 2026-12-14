@@ -124,4 +124,51 @@ class SecurityHardeningTest {
       assertTrue(repo.importEncryptedBackup(original.encryptedEnvelopeJson, password) is BackupOperationOutcome.Imported)
     } finally { db.close() }
   }
+
+  @Test fun localAccountDeletionRemovesOwnedRecordsAndKeysWithoutTouchingOtherAccount() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    // The repository's default transport is disconnected: no request to production.
+    val repo = LocalEcosystemRepository(db, vault(), qrFriendsCrypto = crypto, moshi = moshi)
+    try {
+      val a = repo.registerAccount("delete.a", "Alpha", "SecurePass#123", "0181") as AuthActionOutcome.Success
+      val b = repo.registerAccount("keep.b", "Beta", "SecurePass#123", "0182") as AuthActionOutcome.Success
+      val keepAccount = requireNotNull(db.accountDao().getById(b.accountId))
+      val keepWallet = db.walletDao().getWallet(b.accountId)
+      val keepNotifications = db.notificationDao().listByAccount(b.accountId)
+      val deleteAccount = requireNotNull(db.accountDao().getById(a.accountId))
+      val alias = requireNotNull(deleteAccount.remoteKeyAlias)
+      val pendingAlias = crypto.defaultAlias(a.accountId) + "_rot_123"
+      crypto.ensureKeyPairAndGetSec1Base64Url(pendingAlias)
+      db.accountDao().update(deleteAccount.copy(pendingRotationKeyAlias = pendingAlias))
+      repo.setActiveAccountId(a.accountId)
+      assertTrue(crypto.hasKey(alias))
+      assertTrue(crypto.hasKey(pendingAlias))
+      assertTrue(db.missionDao().listByAccount(a.accountId).isNotEmpty())
+      assertTrue(db.notificationDao().listByAccount(a.accountId).isNotEmpty())
+      assertTrue(repo.deleteActiveAccountLocally())
+      assertNull(db.accountDao().getById(a.accountId))
+      assertNull(db.walletDao().getWallet(a.accountId))
+      assertTrue(db.receiptDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.ledgerDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.conversionDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.missionDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.achievementDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.storeInventoryDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.adRewardDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.referralDao().listByOwner(a.accountId).isEmpty())
+      assertTrue(db.referralEventDao().listByAccount(a.accountId).isEmpty())
+      assertTrue(db.notificationDao().listByAccount(a.accountId).isEmpty())
+      assertFalse(crypto.hasKey(alias))
+      assertFalse(crypto.hasKey(pendingAlias))
+      assertFalse(repo.deleteActiveAccountLocally())
+      assertEquals(keepAccount, db.accountDao().getById(b.accountId))
+      assertEquals(keepWallet, db.walletDao().getWallet(b.accountId))
+      assertEquals(keepNotifications, db.notificationDao().listByAccount(b.accountId))
+      assertTrue(crypto.hasKey(requireNotNull(keepAccount.remoteKeyAlias)))
+      assertEquals(1, db.accountDao().countAccounts())
+    } finally { db.close() }
+  }
+
 }
