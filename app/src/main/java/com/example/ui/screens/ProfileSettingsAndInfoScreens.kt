@@ -975,6 +975,8 @@ fun SecurityScreen(
   onRotateKey: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
+  val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+  var deletionFeedback by remember { mutableStateOf(false) }
   var confirmDeletion by remember { mutableStateOf(false) }
   var confirmRotation by remember(authSession.activeAccountId) { mutableStateOf(false) }
   val isRegistered = ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED
@@ -1079,6 +1081,23 @@ fun SecurityScreen(
         }
       }
 
+      item {
+        GlassVaultSurface(accentColor = colors.dangerCoral) {
+          Text("Exclusão de conta QR Friends", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Text("Para solicitar exclusão da conta e dos dados remotos, envie uma solicitação antes de apagar os dados locais. Informe sua ID numérica somente no contato privado. Não envie senha, chave privada ou backup.",
+            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+          Text(com.example.domain.config.PrivacyNotice.CONTACT_EMAIL, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+          OutlinedButton(
+            onClick = {
+              deletionFeedback = runCatching {
+                uriHandler.openUri(com.example.domain.config.PrivacyNotice.DELETION_EMAIL_URI)
+              }.isFailure
+            },
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("security_request_remote_deletion_btn"),
+          ) { Text("Solicitar exclusão de conta QR Friends") }
+          if (deletionFeedback) Text("Abra seu e-mail manualmente e utilize o contato acima.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        }
+      }
       item {
         OutlinedButton(
           onClick = { confirmDeletion = true },

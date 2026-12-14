@@ -160,7 +160,10 @@ object EconomyRulesConfig {
       validityLabel = "Permanente",
       benefitBadge = "Moldura Especial",
     ),
-  )
+  ).let { offers ->
+    // No real external coupons or unimplemented campaign promises in production.
+    if (com.example.BuildConfig.DEBUG) offers else emptyList()
+  }
 
   // Catálogo oficial v1.0 da QR Store — exclusivamente em U$-D (Seção 11)
   val storeCatalog: List<StoreProduct> = listOf(

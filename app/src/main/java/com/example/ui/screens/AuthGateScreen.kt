@@ -455,6 +455,17 @@ fun AuthGateScreen(
             }
           }
 
+          if (isRegisterMode) {
+            Text(
+              "Antes de criar a conta: sua ID numérica, chave pública, indicação e datas poderão constar em registro público QR Friends no GitHub. Não use CPF ou telefone como ID. Senha, notas e saldos permanecem locais.",
+              style = MaterialTheme.typography.bodySmall,
+              color = colors.textSecondary,
+              modifier = Modifier.fillMaxWidth().testTag("auth_public_registry_notice"),
+            )
+            TextButton(onClick = { onNavigateLegalOrSupport("privacy") }) {
+              Text("Consultar Política de Privacidade")
+            }
+          }
           Spacer(modifier = Modifier.height(14.dp))
           Button(
             onClick = {
@@ -531,7 +542,7 @@ fun AuthGateScreen(
           Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = colors.goldPrimary, modifier = Modifier.size(20.dp))
           Spacer(modifier = Modifier.width(10.dp))
           Text(
-            text = "Arquitetura Local-First + QR Friends: usuário, senha (PBKDF2), carteira, notas fiscais e saldos ficam apenas neste aparelho (exporte Backup Criptografado no Perfil). Somente sua ID numérica, chave pública ECDSA e indicação opcional são enviadas ao registro global QR Friends.",
+            text = "Arquitetura Local-First + QR Friends: usuário, senha (PBKDF2), carteira, notas fiscais e saldos ficam apenas neste aparelho (exporte Backup Criptografado no Perfil). Sua ID numérica, chave pública ECDSA e indicação opcional são enviadas ao registro QR Friends, que é público no GitHub e inclui datas e vínculos.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
           )

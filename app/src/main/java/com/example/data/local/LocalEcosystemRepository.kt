@@ -739,9 +739,9 @@ class LocalEcosystemRepository(
       val wallet = verifiedWallet(accountId)
         ?: return@withTransaction FiscalScanOutcome.Invalid("Carteira local não encontrada.")
 
-      val effectiveCents = parsed.extractedAmountCents
+      val effectiveCents = parsed.extractedAmountCents?.takeIf { it > 0L }
         ?: purchaseCentsOverride?.takeIf { it > 0L }
-        ?: 19_850L
+        ?: return@withTransaction FiscalScanOutcome.Invalid("Informe o valor real da nota fiscal. Nenhum crédito foi registrado.")
       val effectiveMerchant = merchantNameOverride?.trim()?.takeIf { it.isNotBlank() }
         ?: "Estabelecimento ${parsed.model.label} (${parsed.ufSigla})"
       val rewardQrCoin = ExactEconomyMath.calculateDemoCashbackQrCoins(

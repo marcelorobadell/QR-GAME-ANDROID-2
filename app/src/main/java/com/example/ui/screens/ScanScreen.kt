@@ -578,10 +578,10 @@ fun ScanScreen(
           Spacer(modifier = Modifier.height(12.dp))
           Button(
             onClick = {
-              val cents = manualPurchaseReais.trim().replace(",", ".").toBigDecimalOrNull()
-                ?.multiply(java.math.BigDecimal(100))
-                ?.toLong()
-                ?: 18_540L
+              val cents = runCatching {
+                manualPurchaseReais.trim().replace(",", ".").toBigDecimal()
+                  .multiply(java.math.BigDecimal(100)).longValueExact()
+              }.getOrNull()?.takeIf { it > 0L }
               runParsedSubmission(manualPayloadOrKey, cents)
             },
             enabled = liveParsePreview is FiscalParseResult.Valid && !isProcessing,

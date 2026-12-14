@@ -101,6 +101,8 @@ class SecurityHardeningTest {
     }
     try {
       val a = repo.registerAccount("test.a", "Alpha", "SecurePass#123", "0123") as AuthActionOutcome.Success
+      assertTrue(repo.submitFiscalScan(fiscalKey("5151")) is FiscalScanOutcome.Invalid)
+      assertTrue(db.receiptDao().listByAccount(a.accountId).isEmpty())
       repo.submitFiscalScan(fiscalKey("5151"), purchaseCentsOverride = 50_000L)
       val aReceipts = db.receiptDao().listByAccount(a.accountId)
       assertEquals(1, aReceipts.size)
