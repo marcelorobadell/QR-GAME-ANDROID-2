@@ -11,7 +11,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const SERVICE = "QR Game API";
-const API_VERSION = "1.3.2"; // candidato não homologado; reconciliação X20
+const API_VERSION = "1.3.3"; // candidato: reconciliação de privacidade, contrato aditivo v1
 const SCHEMA_VERSION = 2;
 const AUTH_ALG = "ECDSA P-256 / SHA-256";
 
@@ -978,6 +978,24 @@ async function handleReferralsSync(env, request, rawBody) {
     has_more: events.length > page.length, server_time: nowSec() });
 }
 
+// Independent of the reward cursor; only authenticated participants can discover their own redactions.
+async function handleReferralPrivacy(env, request, rawBody) {
+  const { user, reg } = await authenticate(env, request, rawBody);
+  const body = parseJsonBody(rawBody);
+  const ids = body.event_ids;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 ||
+      ids.some(id => typeof id !== "string" || id.length < 1 || id.length > 120) ||
+      new Set(ids).size !== ids.length) {
+    throw new ApiError(400, "INVALID_EVENT_IDS", "Informe de 1 a 50 identificadores distintos de eventos.");
+  }
+  const wanted = new Set(ids);
+  const events = reg.referrals.filter(r => r && wanted.has(r.event_id) && r.anonymized === true &&
+    ((r.referrer_id === user.id && r.referee_id === null) ||
+     (r.referee_id === user.id && r.referrer_id === null))).map(r => referralEvent(r, user.id));
+  // No peer IDs, no existence oracle for unrelated events, no monetary data or writes.
+  return ok({ id: user.id, privacy_version: 1, events, count: events.length, server_time: nowSec() });
+}
+
 async function handleAuthVerify(env, request, rawBody) {
   const auth = await authenticate(env, request, rawBody);
   return ok({
@@ -1182,6 +1200,13 @@ async function handle(request, env) {
       await enforceRateLimit(env, "sync:" + ipHash, 120, 60);
       const raw = await readBoundedBody(request);
       return await handleReferralsSync(env, request, raw);
+    }
+
+    if (path === "/v1/referrals/privacy") {
+      if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
+      assertJsonContentType(request);
+      await enforceRateLimit(env, "privacy:" + ipHash, 120, 60);
+      return await handleReferralPrivacy(env, request, await readBoundedBody(request));
     }
 
     if (path === "/v1/auth/verify") {

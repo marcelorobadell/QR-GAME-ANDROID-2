@@ -81,6 +81,7 @@ class QrFriendsDeletionIntegrationTest {
     })
     val result = gw.syncReferralsPage("0123", alias, null, 100) as RemoteSyncOutcome.Success
     assertTrue(result.events.isEmpty())
+    assertEquals(listOf(ReferralPrivacyEvent("anon-1", "referrer", "2026-12-14T00:00:00Z")), result.privacyEvents)
     assertTrue(result.hasMore)
     assertEquals("v2:opaque", result.cursor)
     other = "\"9999\""

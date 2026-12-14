@@ -171,7 +171,7 @@ test("X10 rotação concorrente com exclusão",async t=>{const f=fixture(t);cons
 test("X11 cursor composto com timestamps iguais",async t=>{const f=fixture(t);let cursor=fixedTime;const events=[];for(let i=0;i<3;i++){const r=await f.call("/v1/referrals/sync",{body:{since:cursor,limit:1}});code(r,200);events.push(...r.body.data.events.map(e=>e.event_id));cursor=r.body.data.cursor;if(i<2)assert.equal(r.body.data.has_more,true);else assert.equal(r.body.data.has_more,false);}assert.deepEqual(events,["e-01","e-02","e-03"]);});
 test("X12 corpo UTF-8 multibyte excede bytes",async t=>{const f=fixture(t);code(await f.del({raw:JSON.stringify({padding:"é".repeat(5000)})}),413,"PAYLOAD_TOO_LARGE");assert.equal(f.writes,0);});
 test("X13 sem pepper, sem DO, staging caminho real",async t=>{const f=fixture(t);delete f.env.TOMBSTONE_PEPPER;code(await f.del(),503,"REVOCATION_NOT_CONFIGURED");f.env.TOMBSTONE_PEPPER=pepper;const binding=f.env.RG_STATE;delete f.env.RG_STATE;code(await f.del(),503,"STATE_UNAVAILABLE");f.env.RG_STATE=binding;f.env.REGISTRY_REPO="dietasmilenares/json";f.env.REGISTRY_PATH="qr-game/registry.json";code(await f.del(),503,"UNSAFE_STAGING");assert.equal(f.addresses.length,0);});
-test("X14 health raiz e envelope compatíveis",async t=>{const f=fixture(t);const r=await f.call("/v1/health",{method:"GET"});code(r,200);assert.equal(r.body.status,"ok");assert.equal(r.body.api_version,"1.3.2");assert.equal(r.body.schema_version,2);assert.equal(r.body.github.reachable,true);assert.equal(r.body.storage.durable_object,true);assert.equal(r.body.registry.path,mockPath);assert.equal(r.body.data.status,r.body.status);assert.ok(!("user_fields" in r.body.registry));});
+test("X14 health raiz e envelope compatíveis",async t=>{const f=fixture(t);const r=await f.call("/v1/health",{method:"GET"});code(r,200);assert.equal(r.body.status,"ok");assert.equal(r.body.api_version,"1.3.3");assert.equal(r.body.schema_version,2);assert.equal(r.body.github.reachable,true);assert.equal(r.body.storage.durable_object,true);assert.equal(r.body.registry.path,mockPath);assert.equal(r.body.data.status,r.body.status);assert.ok(!("user_fields" in r.body.registry));});
 test("X15 sync de terceiro mantém evento anonimizado",async t=>{const f=fixture(t);success(await f.del());const r=await f.call("/v1/referrals/sync",{id:"9002"});code(r,200);assert.equal(r.body.data.events[0].event_id,"e-02");assert.equal(r.body.data.events[0].referrer_id,null);assert.equal(r.body.data.events[0].referee_id,"9002");assert.equal(r.body.data.events[0].role,"referee");assert.equal(r.body.data.events[0].anonymized,true);});
 test("X16 TTL de nonce e idempotência na leitura",async t=>{const f=fixture(t);const now=Math.floor(Date.now()/1000);const state=f.state();await f.storage.put("n:key:nonce",now-1);assert.equal(await state.consumeNonce("key","nonce",900),true);assert.equal(await state.consumeNonce("key","nonce",900),false);await f.storage.put("i:test",{reqHash:"a",expiresAt:now-1});assert.equal(await state.idemClaim("test","b"),"new");assert.equal(await state.idemClaim("test","c"),"conflict");});
 test("X17 limpeza programada simulada",async t=>{const f=fixture(t);const now=Math.floor(Date.now()/1000);await f.storage.put("n:old",now-1);await f.storage.put("i:old",{expiresAt:now-1});await f.storage.put("rot:old",{expiresAt:now-1});await f.storage.put("rl:old",{expiresAt:now-1});await f.storage.put("n:live",now+1000);await f.state().alarm();for(const k of ["n:old","i:old","rot:old","rl:old"])assert.equal(await f.storage.get(k),undefined);assert.ok(await f.storage.get("n:live"));});
@@ -187,3 +187,24 @@ test("X26 tombstone adulterado não autoriza reconciliação sem DO",async t=>{c
 test("X27 chave predecessora não autentica nova exclusão",async t=>{const f=fixture(t);code(await f.rotate(),200);success(await f.del({pair:extra,body:{id:"9001",public_key:extra.publicKey}}));f.registry=clone(baseRegistry);f.sha="restored";code(await f.del(),403,"IDENTITY_MISMATCH");assert.equal(f.writes,2);assert.equal(f.registry.users.length,5);});
 test("X28 mesma chave ancestral com criação divergente não é removida",async t=>{const f=fixture(t);code(await f.rotate(),200);success(await f.del({pair:extra,body:{id:"9001",public_key:extra.publicKey}}));f.registry=clone(baseRegistry);f.registry.users.find(u=>u.id==="9001").created_at="2026-02-01T00:00:00.000Z";f.sha="other-incarnation";code(await f.del({pair:extra,body:{id:"9001",public_key:extra.publicKey}}),409,"IDENTITY_CHANGED");assert.equal(f.writes,2);});
 test("X29 rotação não persistida não cria prova de sucessão",async t=>{const f=fixture(t);f.failWrite=1;code(await f.rotate(),502,"GITHUB_WRITE_FAILED");assert.equal(f.registry.users.find(u=>u.id==="9001").key_lineage,undefined);assert.equal(f.registry.users.find(u=>u.id==="9001").public_key,pairs["9001"].publicKey);success(await f.del());gone(f);assert.equal(f.registry.deleted_users[0].lineage,undefined);});
+
+test("P01 privacy redaction reachable behind an advanced reward cursor",async t=>{
+ const f=fixture(t);
+ const before=await f.call("/v1/referrals/sync",{id:"9002"});code(before,200);
+ const cursor=before.body.data.cursor;success(await f.del());
+ const ordinary=await f.call("/v1/referrals/sync",{id:"9002",body:{since:cursor}});code(ordinary,200);assert.equal(ordinary.body.data.events.length,0);
+ const privacy=await f.call("/v1/referrals/privacy",{id:"9002",body:{event_ids:["e-01","e-02","e-03","missing"]}});code(privacy,200);
+ assert.equal(privacy.body.data.privacy_version,1);assert.deepEqual(privacy.body.data.events.map(e=>e.event_id),["e-02"]);
+ assert.equal(privacy.body.data.events[0].referrer_id,null);assert.equal(privacy.body.data.events[0].referee_id,"9002");assert.equal(f.writes,1);
+ const repeat=await f.call("/v1/referrals/privacy",{id:"9002",body:{event_ids:["e-02"]}});code(repeat,200);assert.deepEqual(repeat.body.data.events,privacy.body.data.events);
+});
+test("P02 privacy authenticated and no disclosure of unrelated events",async t=>{
+ const f=fixture(t);success(await f.del());
+ code(await f.call("/v1/referrals/privacy",{unsigned:true,body:{event_ids:["e-02"]}}),401,"AUTH_HEADERS_MISSING");
+ code(await f.call("/v1/referrals/privacy",{id:"9002",pair:extra,body:{event_ids:["e-02"]}}),401,"INVALID_SIGNATURE");
+ const r=await f.call("/v1/referrals/privacy",{id:"9004",body:{event_ids:["e-01","e-02","e-03"]}});code(r,200);assert.deepEqual(r.body.data.events,[]);
+ for(const ids of [[],["e-02","e-02"],Array.from({length:51},(_,i)=>"e-"+i),[123]]){
+  code(await f.call("/v1/referrals/privacy",{id:"9002",body:{event_ids:ids}}),400,"INVALID_EVENT_IDS");
+ }
+ assert.equal(f.writes,1);
+});

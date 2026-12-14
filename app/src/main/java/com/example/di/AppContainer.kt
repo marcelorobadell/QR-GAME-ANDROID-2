@@ -83,6 +83,7 @@ class AppContainer(context: Context) {
       externalFiscalGateway = externalFiscalGateway,
       moshi = moshi,
       allowBackupTransfer = !BuildConfig.QR_FRIENDS_STAGING,
+      requirePrivacyReconciliation = true,
     )
   }
 

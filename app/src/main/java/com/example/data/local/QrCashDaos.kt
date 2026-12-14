@@ -93,6 +93,9 @@ interface LocalLedgerDao {
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertAll(entries: List<LocalLedgerEntity>)
 
+  @Update
+  suspend fun update(entry: LocalLedgerEntity)
+
   @Query("DELETE FROM local_ledger WHERE accountId = :accountId")
   suspend fun deleteByAccount(accountId: String)
 }
@@ -260,6 +263,9 @@ interface LocalNotificationDao {
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertAll(notifications: List<LocalNotificationEntity>)
+
+  @Update
+  suspend fun update(notification: LocalNotificationEntity)
 
   @Query("UPDATE local_notifications SET isUnread = 0 WHERE accountId = :accountId")
   suspend fun markAllRead(accountId: String)

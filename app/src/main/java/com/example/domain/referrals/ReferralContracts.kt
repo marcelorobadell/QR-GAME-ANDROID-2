@@ -86,6 +86,13 @@ data class PublicReferralRegistryDocument(
   val referrals: List<PublicReferralEventEntry> = emptyList(),
 )
 
+data class ReferralPrivacyEvent(val eventId: String, val role: String, val createdAt: String)
+
+sealed class RemotePrivacyOutcome {
+  data class Confirmed(val events: List<ReferralPrivacyEvent>) : RemotePrivacyOutcome()
+  data class Unavailable(val message: String) : RemotePrivacyOutcome()
+}
+
 data class RemoteHealthInfo(
   val status: String,
   val apiVersion: String,
@@ -149,6 +156,7 @@ sealed class RemoteSyncOutcome {
     val cursor: String?,
     val hasMore: Boolean,
     val serverTimeSeconds: Long,
+    val privacyEvents: List<ReferralPrivacyEvent> = emptyList(),
   ) : RemoteSyncOutcome()
 
   data class AuthError(val code: String, val message: String) : RemoteSyncOutcome()
@@ -192,6 +200,9 @@ sealed class RemoteDeleteOutcome {
  * Nenhum segredo, PAT ou senha local trafega por este contrato.
  */
 interface ReferralRegistryGateway {
+  suspend fun checkReferralPrivacy(referralId: String, keyAlias: String, eventIds: List<String>): RemotePrivacyOutcome =
+    RemotePrivacyOutcome.Unavailable("Reconciliação de privacidade indisponível.")
+
   // Default fails closed for offline/test/legacy implementations.
   suspend fun deletePlayer(referralId: String, keyAlias: String, idempotencyKey: String): RemoteDeleteOutcome =
     RemoteDeleteOutcome.NotConfirmed("DELETE_UNAVAILABLE", "Exclusão remota não disponível.")

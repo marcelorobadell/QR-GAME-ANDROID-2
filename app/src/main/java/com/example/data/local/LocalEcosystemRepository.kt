@@ -184,6 +184,8 @@ class LocalEcosystemRepository(
   private val allowBackupTransfer: Boolean = true,
   // Legacy isolated repository fixtures may opt out; all actual app containers use the strict default.
   private val requireConfirmedRegistration: Boolean = true,
+  // AppContainer enables this for the real application; old isolated fixtures model legacy API contracts.
+  private val requirePrivacyReconciliation: Boolean = false,
 ) {
   private val activeAccountId = MutableStateFlow<String?>(null)
   private val _lastXpEvent = MutableStateFlow<QrXpMicrointeractionEvent?>(null)
@@ -408,7 +410,7 @@ class LocalEcosystemRepository(
           }
           ReferralGuest(
             id = g.id,
-            displayName = "${g.guestDisplayName} (#${g.guestReferralId})",
+            displayName = if (g.guestReferralId.isBlank()) "Jogador excluído" else "${g.guestDisplayName} (#${g.guestReferralId})",
             joinedLabel = "${g.joinedLabel}$syncTag",
             status = runCatching { ReferralStatus.valueOf(g.statusName) }.getOrDefault(ReferralStatus.PENDING),
             rewardMicros = g.rewardMicros,
@@ -1541,6 +1543,8 @@ class LocalEcosystemRepository(
    */
   suspend fun reconcileApprovedReferralRewards(): Int = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value ?: return@withContext 0
+    // Do not credit a legacy event before checking privacy with the authoritative service.
+    if (requirePrivacyReconciliation) return@withContext 0
     syncMutex.withLock {
       reconcileApprovedReferralRewardsLocked(accountId)
     }
@@ -1883,7 +1887,7 @@ class LocalEcosystemRepository(
       var account = database.accountDao().getById(accountId)
         ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
       if (account.remoteRegistrationStatus.isDeletionInProgress()) return@withLock RemoteSyncTriggerOutcome.Pending("Retome a exclusão integral em Segurança.")
-      reconcileApprovedReferralRewardsLocked(accountId)
+      if (!requirePrivacyReconciliation) reconcileApprovedReferralRewardsLocked(accountId)
       account = database.accountDao().getById(accountId) ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
 
       if (account.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING.name) {
@@ -2042,6 +2046,29 @@ class LocalEcosystemRepository(
       }
 
       _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
+      if (requirePrivacyReconciliation) {
+        val known = database.referralEventDao().listByAccount(accountId)
+          .filter { it.referrerId.isNotBlank() && it.refereeId.isNotBlank() }
+          .map { it.eventId }.distinct()
+        // Independent batches, no assumption that a creation cursor detects later redactions.
+        for (ids in known.chunked(50)) {
+          when (val privacy = referralGateway.checkReferralPrivacy(account.referralId, keyAlias, ids)) {
+            is com.example.domain.referrals.RemotePrivacyOutcome.Confirmed -> database.withTransaction {
+              privacy.events.forEach { applyPrivacyEventInsideTransaction(accountId, it, nowEpochMsProvider()) }
+            }
+            is com.example.domain.referrals.RemotePrivacyOutcome.Unavailable -> {
+              database.withTransaction {
+                val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+                database.accountDao().update(latest.copy(lastReferralSyncError = privacy.message))
+              }
+              _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+              return@withLock RemoteSyncTriggerOutcome.Pending(privacy.message)
+            }
+          }
+        }
+        reconcileApprovedReferralRewardsLocked(accountId)
+        account = database.accountDao().getById(accountId) ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+      }
       var currentSince: String? = account.lastReferralSyncCursor
       var totalNewEvents = 0
       var totalNewRewards = 0
@@ -2076,6 +2103,7 @@ class LocalEcosystemRepository(
             val isStalledCursor = pageRes.hasMore && (nextCursor.isNullOrBlank() || nextCursor == currentSince)
 
             database.withTransaction {
+              pageRes.privacyEvents.forEach { applyPrivacyEventInsideTransaction(accountId, it, nowMs) }
               pageRes.events.forEach { ev ->
                 val result = applyReferralEventInsideTransaction(accountId, ev, nowMs)
                 if (result.inserted) newInPage++
@@ -2170,6 +2198,57 @@ class LocalEcosystemRepository(
       RemoteSyncTriggerOutcome.Synced(totalNewEvents, totalNewRewards, summary)
     }
 
+  /** Called only inside a Room transaction, from an authenticated, validated server response. */
+  private suspend fun applyPrivacyEventInsideTransaction(
+    accountId: String, event: com.example.domain.referrals.ReferralPrivacyEvent, nowMs: Long,
+  ) {
+    val account = database.accountDao().getById(accountId) ?: return
+    require(event.eventId.isNotBlank() && event.createdAt.isNotBlank() && event.role in setOf("referrer", "referee"))
+    val previous = database.referralEventDao().getByAccountAndEvent(accountId, event.eventId)
+    if (previous != null) {
+      require(previous.role == event.role && previous.remoteCreatedAt == event.createdAt &&
+        (if (event.role == "referrer") previous.referrerId else previous.refereeId) == account.referralId)
+      val peer = if (event.role == "referrer") previous.refereeId else previous.referrerId
+      if (ReferralIdValidator.isValid(peer)) {
+        val marker = Regex("#" + Regex.escape(peer) + "(?![0-9])")
+        fun redact(value: String) = marker.replace(value, "jogador excluído")
+        if (event.role == "referrer") {
+          database.referralDao().listByOwner(accountId).filter { it.guestReferralId == peer }.forEach { guest ->
+            database.referralDao().update(guest.copy(guestReferralId = "", guestAccountId = "anonymous-" + event.eventId, guestDisplayName = "Jogador excluído"))
+          }
+        } else if (account.referredByReferralId == peer) {
+          database.accountDao().update(account.copy(referredByReferralId = null))
+        }
+        database.ledgerDao().listByAccount(accountId).filter {
+          it.idempotencyKey == "qr-friends-evt-$accountId-${event.eventId}" ||
+            it.idempotencyKey.startsWith("ref-qual-") || it.idempotencyKey.startsWith("ref-referee-") ||
+            it.title.startsWith("QR Friends")
+        }.forEach { entry ->
+          val title = redact(entry.title); val subtitle = redact(entry.subtitle)
+          if (title != entry.title || subtitle != entry.subtitle) database.ledgerDao().update(entry.copy(title = title, subtitle = subtitle))
+        }
+        database.notificationDao().listByAccount(accountId).filter { it.categoryLabel == "QR Friends" }.forEach { notice ->
+          val title = redact(notice.title); val message = redact(notice.message)
+          if (title != notice.title || message != notice.message) database.notificationDao().update(notice.copy(title = title, message = message))
+        }
+        database.referralEventDao().update(previous.copy(
+          referrerId = if (event.role == "referrer") account.referralId else "",
+          refereeId = if (event.role == "referee") account.referralId else "",
+        ))
+      }
+    } else {
+      // No new reward for a redacted event that has never been credited. Keep the event ID
+      // as a durable deduplication marker without storing the peer identity.
+      database.referralEventDao().insertIgnore(LocalReferralEventEntity(
+        rowId = "$accountId:${event.eventId}", accountId = accountId, eventId = event.eventId,
+        eventType = "referral.created", role = event.role,
+        referrerId = if (event.role == "referrer") account.referralId else "",
+        refereeId = if (event.role == "referee") account.referralId else "",
+        remoteCreatedAt = event.createdAt, rewardMicros = 0L, processedAtEpochMs = nowMs,
+      ))
+    }
+  }
+
   private data class EventApplyResult(
     val inserted: Boolean,
     val rewarded: Boolean,
@@ -2214,6 +2293,8 @@ class LocalEcosystemRepository(
     // Re-verificação idempotente (inclui eventual complemento de indicado que recebeu 0 na v0.9.2)
     val existingEvent = database.referralEventDao().getByAccountAndEvent(accountId, event.eventId)
     if (existingEvent != null) {
+      // An already-redacted event can never be re-identified or recredited by a replay.
+      if (existingEvent.referrerId.isBlank() || existingEvent.refereeId.isBlank()) return EventApplyResult(false, false)
       if (effectiveRole == "referee" && existingEvent.rewardMicros < EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS) {
         val otherRefereePaid = database.referralEventDao().listByAccount(accountId).any {
           it.eventId != existingEvent.eventId &&
@@ -2877,7 +2958,7 @@ class LocalEcosystemRepository(
         val publicKey = qrFriendsCrypto.getSec1Base64UrlOrNull(alias)
         if (publicKey == null || publicKey != account.remotePublicKeyBase64) return@withLock AccountDeletionOutcome.NotCompleted("Chave vigente indisponível. Preserve seus dados e utilize o canal de suporte.")
         val health = referralGateway.checkHealth().getOrNull()
-        if (health == null || health.status != "ok" || health.apiVersion != "1.3.2" || health.schemaVersion != 2 || !health.githubReachable || health.storageDurableObject != "true") {
+        if (health == null || health.status != "ok" || health.apiVersion !in setOf("1.3.2", "1.3.3") || health.schemaVersion != 2 || !health.githubReachable || health.storageDurableObject != "true") {
           return@withLock AccountDeletionOutcome.NotCompleted("Exclusão remota indisponível neste momento. Nenhum dado local foi apagado.")
         }
         val marked = database.withTransaction {

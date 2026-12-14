@@ -527,7 +527,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     bodyText = "O QR CASH GAME é uma plataforma Local-First de gamificação com economia virtual exclusivamente interna. Não constitui cassino, jogo de azar, instituição financeira, conta bancária ou recrutamento multinível.\n\n" +
                       "• QR-COIN e U\$-D são moedas virtuais exclusivas do jogo, sem equivalência em dinheiro real, saques financeiros ou PIX.\n" +
                       "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.\n" +
-                      "• Credenciais locais, carteira e histórico fiscal ficam no aparelho. O QR Friends mantém uma identidade numérica e vínculos de indicação em registro remoto público; veja a Política de Privacidade. Exporte backups criptografados para portabilidade.\n" +
+                      "• Credenciais locais, carteira e histórico fiscal ficam no aparelho. O QR Friends mantém uma identidade numérica e vínculos de indicação em registro remoto; veja a Política de Privacidade. Exporte backups criptografados para portabilidade.\n" +
                       "• As recompensas são exclusivamente virtuais e não representam dinheiro, prêmio financeiro ou desconto comercial garantido. Consulte a Política de Privacidade para os controles de dados e exclusão de conta.",
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,

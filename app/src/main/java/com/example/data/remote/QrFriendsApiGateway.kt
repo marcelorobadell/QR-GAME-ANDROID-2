@@ -13,6 +13,9 @@ import com.example.domain.referrals.RemoteHealthInfo
 import com.example.domain.referrals.RemoteKeyRotateOutcome
 import com.example.domain.referrals.RemoteRegisterOutcome
 import com.example.domain.referrals.RemoteSyncOutcome
+import com.example.domain.referrals.ReferralPrivacyEvent
+import com.example.domain.referrals.RemotePrivacyOutcome
+import org.json.JSONArray
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -540,6 +543,7 @@ class QrFriendsApiGateway(
           code = "INCOMPLETE_PAYLOAD",
           message = "Payload de sincronização incompleto: campo 'events' ausente.",
         )
+      val privacyEvents = mutableListOf<ReferralPrivacyEvent>()
       val events = buildList {
         for (i in 0 until eventsArr.length()) {
           val ev = eventsArr.optJSONObject(i)
@@ -557,6 +561,7 @@ class QrFriendsApiGateway(
             if (!ownSide || eventId.isBlank() || type != "referral.created" || ev.optString("created_at", "").isBlank()) {
               return@withContext RemoteSyncOutcome.TransientError("INCOMPLETE_EVENT", "Evento anonimizado inválido.")
             }
+            privacyEvents.add(ReferralPrivacyEvent(eventId, requireNotNull(role), ev.optString("created_at")))
             continue
           }
           val referrer = ev.optString("referrer_id", "").trim()
@@ -609,6 +614,7 @@ class QrFriendsApiGateway(
         cursor = cursor,
         hasMore = hasMore,
         serverTimeSeconds = serverTime,
+        privacyEvents = privacyEvents,
       )
     }
 
@@ -723,6 +729,39 @@ class QrFriendsApiGateway(
       else ->
         RemoteKeyRotateOutcome.TransientError(err.code ?: "HTTP_${resp.statusCode}", err.message ?: "Falha temporária na rotação.")
     }
+  }
+
+  override suspend fun checkReferralPrivacy(referralId: String, keyAlias: String, eventIds: List<String>): RemotePrivacyOutcome = withContext(Dispatchers.IO) {
+    val id = ReferralIdValidator.normalize(referralId)
+    if (!ReferralIdValidator.isValid(id) || eventIds.size !in 1..50 || eventIds.distinct().size != eventIds.size ||
+      eventIds.any { it.isBlank() || it.length > 120 }) return@withContext RemotePrivacyOutcome.Unavailable("Lote de privacidade inválido.")
+    val raw = JSONObject().put("event_ids", JSONArray(eventIds)).toString().toByteArray(StandardCharsets.UTF_8)
+    val response = executeSignedPostWithClockRetry("/v1/referrals/privacy", id, keyAlias, raw)
+      ?: return@withContext RemotePrivacyOutcome.Unavailable("Sem confirmação da privacidade do histórico.")
+    val root = runCatching { JSONObject(response.bodyText) }.getOrNull()
+    val data = root?.optJSONObject("data")
+    val rows = data?.optJSONArray("events")
+    if (response.statusCode !in 200..299 || root?.opt("ok") != true || data == null ||
+      data.opt("id") != id || data.optInt("privacy_version", -1) != 1 || rows == null || data.optInt("count", -1) != rows.length()) {
+      return@withContext RemotePrivacyOutcome.Unavailable("Reconciliação de privacidade não confirmada pelo servidor.")
+    }
+    val result = mutableListOf<ReferralPrivacyEvent>()
+    val seen = mutableSetOf<String>()
+    for (i in 0 until rows.length()) {
+      val row = rows.optJSONObject(i) ?: return@withContext RemotePrivacyOutcome.Unavailable("Evento de privacidade inválido.")
+      val eventId = row.optString("event_id")
+      val role = row.optString("role")
+      val at = row.optString("created_at")
+      val ownSide = (role == "referrer" && row.opt("referrer_id") == id && row.has("referee_id") && row.isNull("referee_id")) ||
+        (role == "referee" && row.opt("referee_id") == id && row.has("referrer_id") && row.isNull("referrer_id"))
+      if (!ownSide || row.opt("anonymized") != true || row.opt("type") != "referral.created" ||
+        eventId !in eventIds || !seen.add(eventId) || at.isBlank()) {
+        return@withContext RemotePrivacyOutcome.Unavailable("Confirmação de privacidade divergente.")
+      }
+      result.add(ReferralPrivacyEvent(eventId, role, at))
+    }
+    updateClockOffsetIfPresent(data.optLong("server_time", 0L))
+    RemotePrivacyOutcome.Confirmed(result)
   }
 
   override suspend fun deletePlayer(
