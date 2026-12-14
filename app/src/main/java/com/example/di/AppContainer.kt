@@ -1,5 +1,6 @@
 package com.example.di
 
+import com.example.BuildConfig
 import android.content.Context
 import com.example.data.local.DatabaseProvider
 import com.example.data.local.LocalEcosystemRepository
@@ -57,6 +58,7 @@ class AppContainer(context: Context) {
       crypto = qrFriendsCrypto,
       transport = HttpsUrlConnectionTransport(),
       moshi = moshi,
+      baseUrl = if (BuildConfig.QR_FRIENDS_STAGING) QrFriendsApiGateway.STAGING_BASE_URL else QrFriendsApiGateway.OFFICIAL_BASE_URL,
     )
   }
 
@@ -72,6 +74,7 @@ class AppContainer(context: Context) {
       referralGateway = referralGateway,
       externalFiscalGateway = externalFiscalGateway,
       moshi = moshi,
+      allowBackupTransfer = !BuildConfig.QR_FRIENDS_STAGING,
     )
   }
 

@@ -7,6 +7,9 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// QA explicitly opts in; release and normal debug keep the official endpoint.
+val qrFriendsStaging = providers.gradleProperty("qrFriendsStaging").orNull == "true"
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -41,6 +44,7 @@ android {
 
   buildTypes {
     release {
+      buildConfigField("boolean", "QR_FRIENDS_STAGING", "false")
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -49,6 +53,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      buildConfigField("boolean", "QR_FRIENDS_STAGING", qrFriendsStaging.toString())
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")

@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.local.LocalEcosystemState
 import com.example.data.preferences.LocalAuthSession
 import com.example.data.preferences.UserPreferences
@@ -1084,7 +1085,8 @@ fun SecurityScreen(
       item {
         GlassVaultSurface(accentColor = colors.dangerCoral) {
           Text("Exclusão de conta QR Friends", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-          Text("Para solicitar exclusão da conta e dos dados remotos, envie uma solicitação antes de apagar os dados locais. Informe sua ID numérica somente no contato privado. Não envie senha, chave privada ou backup.",
+          if (BuildConfig.QR_FRIENDS_STAGING) Text("HOMOLOGAÇÃO — use somente contas fictícias.", style = MaterialTheme.typography.bodySmall, color = colors.dangerCoral)
+          Text("Use a exclusão integral abaixo. Se a confirmação remota não for possível, solicite assistência pelo canal privado. Não envie senha, chave privada ou backup.",
             style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
           Text(com.example.domain.config.PrivacyNotice.CONTACT_EMAIL, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
           OutlinedButton(
@@ -1109,7 +1111,7 @@ fun SecurityScreen(
         ) {
           Icon(Icons.Filled.DeleteForever, contentDescription = null)
           Spacer(modifier = Modifier.width(8.dp))
-          Text("Excluir conta e dados deste dispositivo")
+          Text("Excluir conta e dados locais e remotos")
         }
       }
     }
@@ -1157,9 +1159,9 @@ fun SecurityScreen(
           accentColor = colors.dangerCoral,
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Confirmar Exclusão Local?", style = MaterialTheme.typography.headlineSmall, color = colors.dangerCoral)
+            Text("Confirmar exclusão integral?", style = MaterialTheme.typography.headlineSmall, color = colors.dangerCoral)
             Text(
-              text = "Esta ação apaga a conta, notas, carteira, conversões e conquistas deste dispositivo. O registro remoto do QR Friends e backups externos não serão excluídos. Guarde seu ID e backup se precisar recuperar o acesso ou solicitar exclusão remota.",
+              text = "O QR Friends precisa confirmar a exclusão e revogação da ID. Somente depois serão apagados os dados locais e a chave deste aparelho. A ID não poderá ser reutilizada; backups externos não são apagados automaticamente. Se houver falha, retome nesta tela.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
@@ -1178,7 +1180,7 @@ fun SecurityScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = colors.dangerCoral, contentColor = Color.White),
                 modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("security_confirm_delete_btn"),
               ) {
-                Text("Excluir dados locais")
+                Text("Excluir conta")
               }
             }
           }

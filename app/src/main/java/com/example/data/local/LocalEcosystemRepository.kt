@@ -41,6 +41,7 @@ import com.example.domain.referrals.ReferralIdValidator
 import com.example.domain.referrals.ReferralRegistryGateway
 import com.example.domain.referrals.ReferralValidationOutcome
 import com.example.domain.referrals.RemoteAuthVerifyOutcome
+import com.example.domain.referrals.RemoteDeleteOutcome
 import com.example.domain.referrals.RemoteKeyRotateOutcome
 import com.example.domain.referrals.RemoteRegisterOutcome
 import com.example.domain.referrals.RemoteRegistrationStatus
@@ -103,6 +104,14 @@ sealed class RemoteSyncTriggerOutcome {
   data class Pending(val message: String) : RemoteSyncTriggerOutcome()
   data class Failed(val message: String) : RemoteSyncTriggerOutcome()
 }
+
+sealed class AccountDeletionOutcome {
+  data class Completed(val message: String) : AccountDeletionOutcome()
+  data class NotCompleted(val message: String) : AccountDeletionOutcome()
+}
+
+private fun String.isDeletionInProgress(): Boolean = this == RemoteRegistrationStatus.DELETION_PENDING.name ||
+  this == RemoteRegistrationStatus.DELETION_CONFIRMED.name
 
 data class LocalEcosystemState(
   val isAuthenticated: Boolean = false,
@@ -172,6 +181,7 @@ class LocalEcosystemRepository(
   private val moshi: Moshi = Moshi.Builder().build(),
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+  private val allowBackupTransfer: Boolean = true,
 ) {
   private val activeAccountId = MutableStateFlow<String?>(null)
   private val _lastXpEvent = MutableStateFlow<QrXpMicrointeractionEvent?>(null)
@@ -1342,6 +1352,7 @@ class LocalEcosystemRepository(
     val account = database.accountDao().getById(accountId)
       ?: return@withContext ReferralLinkOutcome.Rejected("Conta local não encontrada.")
 
+    if (account.remoteRegistrationStatus.isDeletionInProgress()) return@withContext ReferralLinkOutcome.Rejected("Exclusão integral em andamento.")
     if (account.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name) {
       return@withContext ReferralLinkOutcome.Rejected(
         "Pelo contrato da API QR Friends v1.2.0, o indicador é definido apenas no momento do registro global.",
@@ -1385,6 +1396,7 @@ class LocalEcosystemRepository(
       val account = database.accountDao().getById(accountId)
         ?: return@withContext RemoteSyncTriggerOutcome.Failed("Conta local não encontrada.")
 
+      if (account.remoteRegistrationStatus.isDeletionInProgress()) return@withContext RemoteSyncTriggerOutcome.Failed("Exclusão integral em andamento; retome em Segurança.")
       if (account.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name) {
         return@withContext syncReferrals(force = true)
       }
@@ -1409,8 +1421,9 @@ class LocalEcosystemRepository(
       val idempotencyKey = account.pendingRegIdempotencyKey ?: "reg-$accountId"
       val effectiveReferrer = account.referredByReferralId ?: cleanOptionalReferrer
 
-      database.withTransaction {
-        val current = database.accountDao().getById(accountId) ?: return@withTransaction
+      val registrationPrepared = database.withTransaction {
+        val current = database.accountDao().getById(accountId) ?: return@withTransaction false
+        if (current.remoteRegistrationStatus.isDeletionInProgress()) return@withTransaction false
         database.accountDao().update(
           current.copy(
             referredByReferralId = effectiveReferrer,
@@ -1421,7 +1434,9 @@ class LocalEcosystemRepository(
             lastReferralSyncError = null,
           ),
         )
+        true
       }
+      if (!registrationPrepared) return@withContext RemoteSyncTriggerOutcome.Failed("Exclusão integral em andamento.")
 
       attemptRemoteRegistrationAndSync(accountId)
     }
@@ -1444,6 +1459,8 @@ class LocalEcosystemRepository(
     }
 
     when (status) {
+      RemoteRegistrationStatus.DELETION_PENDING,
+      RemoteRegistrationStatus.DELETION_CONFIRMED -> RemoteSyncTriggerOutcome.Pending("Retome a exclusão integral em Segurança.")
       RemoteRegistrationStatus.NOT_REGISTERED -> RemoteSyncTriggerOutcome.Pending(
         "Conta local legada ainda não registrada no QR Friends.",
       )
@@ -2451,6 +2468,7 @@ class LocalEcosystemRepository(
   }
 
   suspend fun exportEncryptedBackup(passphrase: String): BackupOperationOutcome = withContext(Dispatchers.IO) {
+    if (!allowBackupTransfer) return@withContext BackupOperationOutcome.Failure("Transferência de backups bloqueada nesta build de homologação isolada.")
     val accountId = activeAccountId.value
       ?: return@withContext BackupOperationOutcome.Failure("Nenhuma conta local ativa para exportar.")
     if (passphrase.length < EconomyRulesConfig.MIN_PASSWORD_LENGTH) {
@@ -2481,6 +2499,7 @@ class LocalEcosystemRepository(
 
   suspend fun importEncryptedBackup(envelopeJson: String, passphrase: String): BackupOperationOutcome =
     withContext(Dispatchers.IO) {
+      if (!allowBackupTransfer) return@withContext BackupOperationOutcome.Failure("Não importe backups reais na build de homologação.")
       val decrypted = when (val res = cryptoVault.decryptBackupJson(envelopeJson, passphrase)) {
         is BackupDecryptResult.Success -> res.plaintextJson
         is BackupDecryptResult.Failure -> return@withContext BackupOperationOutcome.Failure(res.reason)
@@ -2529,7 +2548,7 @@ class LocalEcosystemRepository(
         }
 
         val existingAccount = database.accountDao().getById(acctDto.accountId)
-        if (existingAccount?.pendingRotationKeyAlias != null) return@withTransaction false
+        if (existingAccount?.pendingRotationKeyAlias != null || existingAccount?.remoteRegistrationStatus?.isDeletionInProgress() == true) return@withTransaction false
         if (existingAccount != null && (existingAccount.username != acctDto.username ||
           existingAccount.referralId != acctDto.referralId ||
           (existingAccount.remotePublicKeyBase64 != null && existingAccount.remotePublicKeyBase64 != acctDto.remotePublicKeyBase64))) return@withTransaction false
@@ -2789,6 +2808,60 @@ class LocalEcosystemRepository(
       )
     }
 
+  /** A remote confirmation is mandatory, including after timeout/restart.
+   * The existing Room status column persists the deletion phase without a schema change.
+   */
+  suspend fun deleteActiveAccountCompletely(): AccountDeletionOutcome = withContext(Dispatchers.IO) {
+    val accountId = activeAccountId.value ?: return@withContext AccountDeletionOutcome.NotCompleted("Nenhuma conta autenticada.")
+    syncMutex.withLock {
+      if (activeAccountId.value != accountId) return@withLock AccountDeletionOutcome.NotCompleted("Conta ativa alterada.")
+      val account = database.accountDao().getById(accountId) ?: return@withLock AccountDeletionOutcome.NotCompleted("Conta não encontrada.")
+      if (account.remoteRegistrationStatus != RemoteRegistrationStatus.DELETION_CONFIRMED.name) {
+        if (!account.pendingRotationKeyAlias.isNullOrBlank()) return@withLock AccountDeletionOutcome.NotCompleted("Conclua a rotação pendente antes de excluir a conta.")
+        val alias = account.remoteKeyAlias?.takeIf { it.isNotBlank() }
+          ?: return@withLock AccountDeletionOutcome.NotCompleted("Identidade remota indisponível. Solicite a exclusão pelo canal de suporte; seus dados locais foram preservados.")
+        val publicKey = qrFriendsCrypto.getSec1Base64UrlOrNull(alias)
+        if (publicKey == null || publicKey != account.remotePublicKeyBase64) return@withLock AccountDeletionOutcome.NotCompleted("Chave vigente indisponível. Preserve seus dados e utilize o canal de suporte.")
+        val health = referralGateway.checkHealth().getOrNull()
+        if (health == null || health.status != "ok" || health.apiVersion != "1.3.2" || health.schemaVersion != 2 || !health.githubReachable || health.storageDurableObject != "true") {
+          return@withLock AccountDeletionOutcome.NotCompleted("Exclusão remota indisponível neste momento. Nenhum dado local foi apagado.")
+        }
+        val marked = database.withTransaction {
+          val current = database.accountDao().getById(accountId) ?: return@withTransaction false
+          if (current.remoteKeyAlias != alias || current.remotePublicKeyBase64 != publicKey || !current.pendingRotationKeyAlias.isNullOrBlank()) return@withTransaction false
+          database.accountDao().update(current.copy(remoteRegistrationStatus = RemoteRegistrationStatus.DELETION_PENDING.name))
+          true
+        }
+        if (!marked) return@withLock AccountDeletionOutcome.NotCompleted("Identidade alterada; retente a exclusão.")
+        when (val remote = referralGateway.deletePlayer(account.referralId, alias, "del-$accountId")) {
+          is RemoteDeleteOutcome.NotConfirmed -> return@withLock AccountDeletionOutcome.NotCompleted("${remote.message} Dados e chave locais preservados.")
+          is RemoteDeleteOutcome.Confirmed -> if (remote.userId != account.referralId) return@withLock AccountDeletionOutcome.NotCompleted("Confirmação de outra ID recusada.")
+        }
+        database.withTransaction {
+          val current = database.accountDao().getById(accountId) ?: error("Conta desapareceu durante exclusão.")
+          database.accountDao().update(current.copy(remoteRegistrationStatus = RemoteRegistrationStatus.DELETION_CONFIRMED.name))
+        }
+      }
+      // Only after durable remote confirmation. Retry local cleanup if process dies here.
+      val aliases = listOfNotNull(account.remoteKeyAlias, account.pendingRotationKeyAlias, qrFriendsCrypto.defaultAlias(accountId))
+        .filter { it.isNotBlank() }.distinct()
+      for (alias in aliases) {
+        qrFriendsCrypto.deleteKey(alias)
+        if (qrFriendsCrypto.hasKey(alias)) return@withLock AccountDeletionOutcome.NotCompleted("Exclusão remota confirmada; retome a limpeza da chave local.")
+      }
+      database.withTransaction {
+        clearAccountTables(accountId)
+        database.accountDao().deleteById(accountId)
+      }
+      if (activeAccountId.value == accountId) {
+        activeAccountId.value = null
+        _lastXpEvent.value = null
+        _remoteSyncPhase.value = RemoteSyncPhase.IDLE
+      }
+      AccountDeletionOutcome.Completed("Exclusão remota confirmada e dados desta conta removidos deste dispositivo. Backups externos não são apagados automaticamente.")
+    }
+  }
+
   suspend fun deleteActiveAccountLocally(): Boolean = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value ?: return@withContext false
     syncMutex.withLock {
@@ -2826,7 +2899,7 @@ class LocalEcosystemRepository(
   private suspend fun buildBackupSnapshot(accountId: String): LocalBackupSnapshot {
     val acct = database.accountDao().getById(accountId) ?: error("Conta não encontrada")
     val wal = verifiedWallet(accountId) ?: error("Carteira não encontrada ou integridade inválida")
-    check(acct.pendingRotationKeyAlias.isNullOrBlank())
+    check(acct.pendingRotationKeyAlias.isNullOrBlank() && !acct.remoteRegistrationStatus.isDeletionInProgress())
     return LocalBackupSnapshot(
       schemaVersion = 2,
       exportedAtEpochMs = nowEpochMsProvider(),

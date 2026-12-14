@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AccountDeletionOutcome
 import com.example.data.local.AuthActionOutcome
 import com.example.data.local.BackupOperationOutcome
 import com.example.data.local.FiscalScanOutcome
@@ -687,19 +688,19 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun deleteLocalAccount() {
+    if (_isBusy.value) return
+    _isBusy.value = true
     launchSafe {
-      _isBusy.value = true
-      val deleted = repository.deleteActiveAccountLocally()
-      if (deleted) {
-        localAuthStore.signOut()
-        _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
-      }
-      _isBusy.value = false
-      _feedbackMessage.value = if (deleted) {
-        "Dados locais desta conta excluídos. O registro remoto do QR Friends e backups externos não foram removidos."
-      } else {
-        "Nenhuma conta local ativa para excluir."
-      }
+      try {
+        when (val outcome = repository.deleteActiveAccountCompletely()) {
+          is AccountDeletionOutcome.Completed -> {
+            localAuthStore.signOut()
+            _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
+            _feedbackMessage.value = outcome.message
+          }
+          is AccountDeletionOutcome.NotCompleted -> _feedbackMessage.value = outcome.message
+        }
+      } finally { _isBusy.value = false }
     }
   }
 
