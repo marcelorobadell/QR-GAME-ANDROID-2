@@ -95,6 +95,11 @@ class QrFriendsDeletionIntegrationTest {
         """{"status":"ok","api_version":"1.3.2","schema_version":2,"github":{"reachable":true},"storage":{"durable_object":true},"registry":{"path":"qr-game/registry.json"}}""")
     })
     assertTrue(gw.checkHealth().isFailure)
+    val compatible = gateway(crypto, object : HttpTransport {
+      override fun execute(request: HttpRequestSpec) = HttpResponseData(200,
+        """{"status":"ok","api_version":"1.3.3","schema_version":2,"github":{"reachable":true},"storage":{"durable_object":true},"registry":{"path":"qr-game/registry.test.json"}}""")
+    })
+    assertTrue(compatible.checkHealth().isSuccess)
   }
 
   @Test fun remoteTimeoutPreservesIdentityAndRetryCleansOnlyConfirmedAccount() = runBlocking {

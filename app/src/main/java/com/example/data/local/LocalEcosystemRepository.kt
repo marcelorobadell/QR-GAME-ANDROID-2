@@ -2611,6 +2611,16 @@ class LocalEcosystemRepository(
         "Escolha uma senha de backup com pelo menos ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres.",
       )
     }
+    if (requirePrivacyReconciliation) {
+      // Never package known peer identities before a fresh, authenticated reconciliation.
+      val status = database.accountDao().getById(accountId)?.remoteRegistrationStatus
+      if (status == RemoteRegistrationStatus.REGISTERED.name && syncReferrals(force = true) !is RemoteSyncTriggerOutcome.Synced) {
+        return@withContext BackupOperationOutcome.Failure("Não foi possível confirmar a privacidade do histórico. Sincronize com o QR Friends antes de exportar.")
+      }
+      if (status != RemoteRegistrationStatus.REGISTERED.name) {
+        return@withContext BackupOperationOutcome.Failure("Confirme sua identidade no QR Friends antes de exportar o backup.")
+      }
+    }
     val snapshot = syncMutex.withLock {
       runCatching { database.withTransaction { buildBackupSnapshot(accountId) } }.getOrNull()
     } ?: return@withContext BackupOperationOutcome.Failure("Falha ao ler dados locais ou rotação pendente. Sincronize antes de exportar.")
@@ -2923,6 +2933,19 @@ class LocalEcosystemRepository(
           check(qrFriendsCrypto.restorePortableKey(expectedAlias, acctDto.portableEcdsaKey, requireNotNull(acctDto.remotePublicKeyBase64)))
           if (!existed) createdAlias = expectedAlias
         }
+        // A backup can predate revocations or privacy changes. Authenticate the restored key and
+        // reconcile its event IDs before committing replacement data. Failure rolls back Room.
+        if (requirePrivacyReconciliation && restoredRemoteStatus == RemoteRegistrationStatus.REGISTERED.name) {
+          val verified = referralGateway.verifyAuth(acctDto.referralId, expectedAlias)
+          check(verified is RemoteAuthVerifyOutcome.Verified && verified.userId == acctDto.referralId)
+          val known = database.referralEventDao().listByAccount(acctDto.accountId)
+            .filter { it.referrerId.isNotBlank() && it.refereeId.isNotBlank() }.map { it.eventId }.distinct()
+          for (ids in known.chunked(50)) {
+            val privacy = referralGateway.checkReferralPrivacy(acctDto.referralId, expectedAlias, ids)
+            check(privacy is com.example.domain.referrals.RemotePrivacyOutcome.Confirmed)
+            privacy.events.forEach { applyPrivacyEventInsideTransaction(acctDto.accountId, it, nowMs) }
+          }
+        }
         true
           }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2998,6 +3021,8 @@ class LocalEcosystemRepository(
   }
 
   suspend fun deleteActiveAccountLocally(): Boolean = withContext(Dispatchers.IO) {
+    // Only the explicitly isolated legacy test fixtures may exercise local-only deletion.
+    if (requireConfirmedRegistration) return@withContext false
     val accountId = activeAccountId.value ?: return@withContext false
     syncMutex.withLock {
       if (activeAccountId.value != accountId) return@withLock false

@@ -209,7 +209,7 @@ class QrFriendsApiGateway(
         throw IOException("Campo obrigatório 'registry.path' ausente em /v1/health.")
       }
 
-      if (baseUrl == STAGING_BASE_URL && (registryPath != "qr-game/registry.test.json" || apiVersion != "1.3.2")) {
+      if (baseUrl == STAGING_BASE_URL && (registryPath != "qr-game/registry.test.json" || apiVersion !in setOf("1.3.2", "1.3.3"))) {
         throw IOException("Ambiente de homologação incompatível com o registro esperado.")
       }
       val serverTime = root.optLong("server_time", 0L)

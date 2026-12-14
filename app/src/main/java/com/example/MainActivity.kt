@@ -170,6 +170,20 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
     return
   }
 
+  if (authSession.isReadyAndUnlocked && ecosystem.remoteRegistrationStatus in setOf(
+      RemoteRegistrationStatus.DELETION_PENDING, RemoteRegistrationStatus.DELETION_CONFIRMED)) {
+    QrCashTheme(themeMode = preferences.themeMode, activeThemeId = ecosystem.profile.activeThemeId) {
+      RestrictedAccountScreen(
+        "Exclusão de conta em andamento",
+        "Retome a exclusão integral para concluir a operação. Seus dados não serão apagados antes da confirmação remota. Suporte: sistemacodigolucrativo@gmail.com." +
+          (feedbackMessage?.let { "\n\n$it" } ?: ""),
+        true, isBusy, viewModel::deleteLocalAccount, viewModel::signOutSession,
+        retryLabel = "Retomar exclusão",
+      )
+    }
+    return
+  }
+
   // Strict Auth Gate protecting all non-public destinations
   LaunchedEffect(currentRoute, authSession.isReadyAndUnlocked) {
     if (AppRouteGatePolicy.requiresAuthentication(currentRoute) && !authSession.isReadyAndUnlocked) {
@@ -577,7 +591,7 @@ fun InternetRequiredScreen(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun RestrictedAccountScreen(title: String, message: String, canRetry: Boolean, busy: Boolean, onRetry: () -> Unit, onSignOut: () -> Unit) {
+private fun RestrictedAccountScreen(title: String, message: String, canRetry: Boolean, busy: Boolean, onRetry: () -> Unit, onSignOut: () -> Unit, retryLabel: String = "Confirmar registro") {
   BackHandler {}
   Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
@@ -587,7 +601,7 @@ private fun RestrictedAccountScreen(title: String, message: String, canRetry: Bo
     ) {
       Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
       Text(message, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
-      if (canRetry) Button(onClick = onRetry, enabled = !busy, modifier = Modifier.padding(top = 24.dp)) { Text(if (busy) "Verificando…" else "Confirmar registro") }
+      if (canRetry) Button(onClick = onRetry, enabled = !busy, modifier = Modifier.padding(top = 24.dp)) { Text(if (busy) "Verificando…" else retryLabel) }
       TextButton(onClick = onSignOut, enabled = !busy) { Text("Sair da conta") }
     }
   }
