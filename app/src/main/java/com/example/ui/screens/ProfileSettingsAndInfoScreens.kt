@@ -163,7 +163,7 @@ fun ProfileScreen(
   ) { uri: Uri? ->
     if (uri != null) {
       val content = runCatching {
-        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        context.contentResolver.openInputStream(uri)?.use { com.example.data.security.LocalCryptoVault.readBoundedBackup(it) }
       }.getOrNull()
       if (content.isNullOrBlank()) {
         onShowFeedback("Não foi possível ler o arquivo de backup selecionado.")

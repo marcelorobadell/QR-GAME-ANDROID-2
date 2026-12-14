@@ -53,6 +53,7 @@ class HttpsUrlConnectionTransport(
       connection.connectTimeout = connectTimeoutMs
       connection.readTimeout = readTimeoutMs
       connection.useCaches = false
+      connection.instanceFollowRedirects = false
       connection.doInput = true
       request.headers.forEach { (key, value) ->
         connection.setRequestProperty(key, value)
@@ -619,10 +620,13 @@ class QrFriendsApiGateway(
 
     if (root.optBoolean("ok", false) && resp.statusCode in 200..299) {
       val data = root.optJSONObject("data")
-      val serverTime = data?.optLong("server_time", 0L) ?: 0L
+      if (data == null || data.opt("authenticated") != true || data.opt("id") != cleanId) {
+        return@withContext RemoteAuthVerifyOutcome.TransientError("AUTH_INCOMPLETE", "Servidor não confirmou autenticação e identidade esperadas.")
+      }
+      val serverTime = data.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
       return@withContext RemoteAuthVerifyOutcome.Verified(
-        userId = data?.optString("id", cleanId) ?: cleanId,
+        userId = cleanId,
         createdAt = data?.optString("created_at")?.takeIf { it.isNotBlank() },
         referredBy = data?.optString("referred_by")?.takeIf { it.isNotBlank() && it != "null" },
         serverTimeSeconds = serverTime,
@@ -667,10 +671,10 @@ class QrFriendsApiGateway(
       val data = root.optJSONObject("data")
       val serverTime = data?.optLong("server_time", 0L) ?: 0L
       updateClockOffsetIfPresent(serverTime)
-      val rotated = data?.optBoolean("rotated", false) == true
+      val rotated = data?.opt("rotated") == true && data.opt("id") == cleanId
       return@withContext if (rotated) {
         RemoteKeyRotateOutcome.Rotated(
-          userId = data?.optString("id", cleanId) ?: cleanId,
+          userId = cleanId,
           commitSha = data?.optString("commit")?.takeIf { it.isNotBlank() },
           serverTimeSeconds = serverTime,
         )
