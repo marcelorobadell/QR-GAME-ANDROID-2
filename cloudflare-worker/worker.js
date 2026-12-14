@@ -4,28 +4,26 @@
  * Escopo: identificação de jogadores e sistema de indicações.
  * Não calcula saldos, cashback, recompensas, níveis, conquistas ou compras.
  *
- * v1.3.0 — adiciona POST /v1/users/delete (exclusão integral de conta).
- *          Nenhum endpoint, campo ou regra existente foi removido ou alterado.
+ * v1.3.1 — candidato de correção CW-001–CW-011, sem homologação ou deploy.
+ * Original v1.3.0 preservado no commit 73d5b22. Ver CONTRATO-CANDIDATO.md.
  */
 
 import { DurableObject } from "cloudflare:workers";
 
 const SERVICE = "QR Game API";
-const API_VERSION = "1.3.0";
+const API_VERSION = "1.3.1"; // candidato não homologado
 const SCHEMA_VERSION = 2;
 const AUTH_ALG = "ECDSA P-256 / SHA-256";
 
 const REPO = "dietasmilenares/json";
 const BRANCH = "main";
-const DEFAULT_REGISTRY_PATH = "qr-game/registry.json";
+const PRODUCTION_REGISTRY_PATH = "qr-game/registry.json";
 const GH_API = "https://api.github.com";
 
 const MAX_BODY_BYTES = 8192;
 const TS_WINDOW_SEC = 300;
 const NONCE_TTL_SEC = 900;
 const IDEMPOTENCY_TTL_SEC = 86400;
-const LOCK_TTL_MS = 10000;
-const LOCK_WAIT_MS = 2500;
 const MAX_WRITE_ATTEMPTS = 10;
 
 const TOMBSTONE_DOMAIN = "tombstone|v1|";
@@ -166,12 +164,21 @@ function assertPublicKey(value) {
       "public_key deve ser ponto P-256 não comprimido (65 bytes, prefixo 0x04) em base64url."
     );
   }
+  if (b64urlEncode(raw) !== value) throw new ApiError(400, "INVALID_PUBLIC_KEY", "Chave deve usar base64url canônico.");
   return value;
+}
+
+async function validateNewPublicKey(value) {
+  const key = assertPublicKey(value);
+  try {
+    await crypto.subtle.importKey("raw", b64urlDecode(key), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  } catch { throw new ApiError(400, "INVALID_PUBLIC_KEY", "Ponto P-256 inválido."); }
+  return key;
 }
 
 function assertJsonContentType(request) {
   const ct = request.headers.get("content-type") || "";
-  if (!ct.toLowerCase().includes("application/json")) {
+  if (ct.split(";")[0].trim().toLowerCase() !== "application/json") {
     throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type deve ser application/json.");
   }
 }
@@ -180,7 +187,7 @@ function parseJsonBody(text) {
   if (typeof text !== "string") {
     throw new ApiError(400, "INVALID_BODY", "Corpo ausente.");
   }
-  if (text.length > MAX_BODY_BYTES) {
+  if (enc.encode(text).length > MAX_BODY_BYTES) {
     throw new ApiError(413, "PAYLOAD_TOO_LARGE", "Corpo máximo de " + MAX_BODY_BYTES + " bytes.");
   }
   if (!text.trim()) return {};
@@ -196,10 +203,35 @@ function parseJsonBody(text) {
   return parsed;
 }
 
-async function readJsonBody(request) {
+async function readBoundedBody(request) {
   assertJsonContentType(request);
-  return parseJsonBody(await request.text());
+  const declared = request.headers.get("content-length");
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
+    throw new ApiError(413, "PAYLOAD_TOO_LARGE", "Corpo excede o limite.");
+  }
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new ApiError(413, "PAYLOAD_TOO_LARGE", "Corpo excede o limite.");
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { throw new ApiError(400, "INVALID_BODY", "Corpo UTF-8 inválido."); }
 }
+async function readJsonBody(request) { return parseJsonBody(await readBoundedBody(request)); }
 
 function canonicalString(method, path, timestamp, nonce, bodyHash) {
   return "QRGAME-V1\n" + method + "\n" + path + "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
@@ -286,6 +318,7 @@ function assertAuthHeadersPresent(h) {
   if (!NONCE_RE.test(h.nonce)) {
     throw new ApiError(400, "INVALID_NONCE", "X-QR-Nonce deve ter 16 a 64 caracteres base64url.");
   }
+  if (!/^\d{1,12}$/.test(h.timestamp)) throw new ApiError(400, "INVALID_TIMESTAMP", "Timestamp inválido.");
   const ts = Number(h.timestamp);
   if (!Number.isInteger(ts)) {
     throw new ApiError(400, "INVALID_TIMESTAMP", "X-QR-Timestamp deve ser inteiro (unix seconds).");
@@ -301,108 +334,159 @@ function assertAuthHeadersPresent(h) {
 }
 
 export class RegistryState extends DurableObject {
-  async ping() {
-    return { ok: true };
+  async ping() { return { ok: true }; }
+
+  // Todas as mutações passam pelo mesmo escritor serializado.
+  // Sem lease que expire durante o I/O; CAS e revalidação continuam obrigatórios.
+  async executeMutation(input) {
+    const run = async () => {
+      const request = new Request(input.url, { method: "POST", headers: input.headers, body: input.raw });
+      const env = {
+        GITHUB_TOKEN: this.env.GITHUB_TOKEN,
+        TOMBSTONE_PEPPER: this.env.TOMBSTONE_PEPPER,
+        REGISTRY_MODE: this.env.REGISTRY_MODE,
+        REGISTRY_REPO: this.env.REGISTRY_REPO,
+        REGISTRY_BRANCH: this.env.REGISTRY_BRANCH,
+        REGISTRY_PATH: this.env.REGISTRY_PATH,
+        RG_STATE: this.env.RG_STATE,
+        localState: this,
+      };
+      try {
+        assertConfiguration(env);
+        const path = new URL(request.url).pathname;
+        let response;
+        if (path === "/v1/users/register") response = await handleUsersRegister(env, request, input.raw);
+        else if (path === "/v1/users/delete") response = await handleUsersDelete(env, request, input.raw);
+        else if (path === "/v1/auth/rotate-key") response = await handleRotateKey(env, request, input.raw);
+        else throw new ApiError(404, "NOT_FOUND", "Operação desconhecida.");
+        return { status: response.status, body: await response.text() };
+      } catch (err) {
+        const response = fail(err);
+        return { status: response.status, body: await response.text() };
+      }
+    };
+    const previous = this.mutationTail || Promise.resolve();
+    const current = previous.then(run, run);
+    this.mutationTail = current.then(() => {}, () => {});
+    return current;
+  }
+
+  async scheduleCleanup() {
+    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + 60000);
+  }
+
+  async alarm() {
+    const now = nowSec();
+    let live = false;
+    for (const prefix of ["n:", "i:", "rot:", "rl:"]) {
+      let startAfter;
+      for (;;) {
+        const rows = await this.ctx.storage.list({ prefix, limit: 128, ...(startAfter ? { startAfter } : {}) });
+        if (!rows.size) break;
+        for (const [key, value] of rows) {
+          startAfter = key;
+          const expiry = typeof value === "number" ? value : value?.expiresAt;
+          if (!Number.isFinite(expiry) || expiry <= now) {
+            await this.ctx.storage.transaction(async txn => {
+              const latest = await txn.get(key);
+              const exp = typeof latest === "number" ? latest : latest?.expiresAt;
+              if (!Number.isFinite(exp) || exp <= nowSec()) await txn.delete(key);
+              else live = true;
+            });
+          } else live = true;
+        }
+        if (rows.size < 128) break;
+      }
+    }
+    if (live) await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
 
   async rateLimit(bucket, limit, windowSec) {
-    const now = nowSec();
-    const w = Math.floor(now / windowSec) * windowSec;
+    const now = nowSec(), w = Math.floor(now / windowSec) * windowSec;
     const key = "rl:" + bucket + ":" + w;
-    const cur = (await this.ctx.storage.get(key)) || 0;
-    const count = cur + 1;
-    await this.ctx.storage.put(key, count);
-    if (Math.random() < 0.02) {
-      const all = await this.ctx.storage.list({ prefix: "rl:" });
-      const stale = [];
-      for (const [k] of all) {
-        const ws = Number(k.split(":").pop());
-        if (Number.isFinite(ws) && ws + windowSec * 3 < now) stale.push(k);
-      }
-      if (stale.length) await this.ctx.storage.delete(stale);
-    }
-    return { allowed: count <= limit, count: count, limit: limit, reset: w + windowSec };
+    const count = await this.ctx.storage.transaction(async txn => {
+      const row = await txn.get(key);
+      const next = (typeof row === "number" ? row : row?.count || 0) + 1;
+      await txn.put(key, { count: next, expiresAt: w + windowSec });
+      return next;
+    });
+    await this.scheduleCleanup();
+    return { allowed: count <= limit, count, limit, reset: w + windowSec };
   }
 
   async consumeNonce(keyHash, nonce, ttl) {
     const key = "n:" + keyHash + ":" + nonce;
-    const existing = await this.ctx.storage.get(key);
-    if (existing) return false;
-    await this.ctx.storage.put(key, nowSec() + ttl);
-    if (Math.random() < 0.05) {
-      const all = await this.ctx.storage.list({ prefix: "n:" });
-      const now = nowSec();
-      const stale = [];
-      for (const [k, v] of all) if (typeof v === "number" && v < now) stale.push(k);
-      if (stale.length) await this.ctx.storage.delete(stale);
-    }
-    return true;
+    const fresh = await this.ctx.storage.transaction(async txn => {
+      const existing = await txn.get(key);
+      if (typeof existing === "number" && existing > nowSec()) return false;
+      await txn.put(key, nowSec() + ttl);
+      return true;
+    });
+    await this.scheduleCleanup();
+    return fresh;
   }
 
-  async idemGet(key) {
-    return (await this.ctx.storage.get("i:" + key)) || null;
+  async idemClaim(key, reqHash) {
+    const storageKey = "i:" + key;
+    const result = await this.ctx.storage.transaction(async txn => {
+      const row = await txn.get(storageKey);
+      if (row && row.expiresAt > nowSec()) return row.reqHash === reqHash ? "repeat" : "conflict";
+      await txn.put(storageKey, { reqHash, expiresAt: nowSec() + IDEMPOTENCY_TTL_SEC });
+      return "new";
+    });
+    await this.scheduleCleanup();
+    return result;
   }
 
-  async idemPut(key, value) {
-    await this.ctx.storage.put("i:" + key, value);
-    if (Math.random() < 0.05) {
-      const all = await this.ctx.storage.list({ prefix: "i:" });
-      const cutoff = nowSec() - IDEMPOTENCY_TTL_SEC;
-      const stale = [];
-      for (const [k, v] of all) {
-        if (v && typeof v.createdAt === "number" && v.createdAt < cutoff) stale.push(k);
-      }
-      if (stale.length) await this.ctx.storage.delete(stale);
-    }
+  async rotationGet(key) {
+    const row = await this.ctx.storage.get("rot:" + key);
+    return row && row.expiresAt > nowSec() ? row : null;
   }
-
-  async acquireLock(name, ttlMs) {
-    const now = Date.now();
-    const key = "l:" + name;
-    const cur = (await this.ctx.storage.get(key)) || 0;
-    if (cur > now) return false;
-    await this.ctx.storage.put(key, now + ttlMs);
-    return true;
+  async rotationPut(key, value) {
+    await this.ctx.storage.put("rot:" + key, { ...value, expiresAt: nowSec() + IDEMPOTENCY_TTL_SEC });
+    await this.scheduleCleanup();
   }
-
-  async releaseLock(name) {
-    await this.ctx.storage.put("l:" + name, 0);
-  }
-
-  /* ---- v1.3.0: tombstones de exclusão de conta (fonte autoritativa) ---- */
 
   async tombstonePut(idHash, record) {
     await this.ctx.storage.put("d:" + idHash, record);
     return true;
   }
-
   async tombstoneGet(idHash) {
     return (await this.ctx.storage.get("d:" + idHash)) || null;
   }
+}
 
-  async tombstoneDelete(idHash) {
-    await this.ctx.storage.delete("d:" + idHash);
-    return true;
+function registryRepo(env) { return env.REGISTRY_REPO || REPO; }
+function registryBranch(env) { return env.REGISTRY_BRANCH || BRANCH; }
+function assertConfiguration(env) {
+  if (!env.GITHUB_TOKEN) throw new ApiError(503, "TOKEN_NOT_CONFIGURED", "Integração não configurada.");
+  if (!env.RG_STATE && !env.localState) throw new ApiError(503, "STATE_UNAVAILABLE", "Estado indisponível.");
+  if (typeof env.TOMBSTONE_PEPPER !== "string" || enc.encode(env.TOMBSTONE_PEPPER).length < 32) {
+    throw new ApiError(503, "REVOCATION_NOT_CONFIGURED", "Revogação não configurada.");
   }
-
-  async purgeNonces(keyHash) {
-    const all = await this.ctx.storage.list({ prefix: "n:" + keyHash + ":" });
-    const keys = [...all.keys()];
-    if (keys.length) await this.ctx.storage.delete(keys);
-    return keys.length;
+  if (!["staging", "production"].includes(env.REGISTRY_MODE) ||
+      typeof env.REGISTRY_PATH !== "string" || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*\.json$/.test(env.REGISTRY_PATH) ||
+      env.REGISTRY_PATH.split("/").some(p => p === "." || p === "..") ||
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(registryRepo(env)) ||
+      !/^[A-Za-z0-9_.\/-]+$/.test(registryBranch(env))) {
+    throw new ApiError(503, "REGISTRY_NOT_CONFIGURED", "Ambiente de registro não configurado.");
+  }
+  if (env.REGISTRY_MODE === "staging" &&
+      registryRepo(env).toLowerCase() === REPO.toLowerCase() &&
+      env.REGISTRY_PATH === PRODUCTION_REGISTRY_PATH) {
+    throw new ApiError(503, "UNSAFE_STAGING", "Registro de produção não permitido em staging.");
   }
 }
 
 function stateStub(env) {
-  return env.RG_STATE.get(env.RG_STATE.idFromName("global"));
+  if (env.localState) return env.localState;
+  const name = env.REGISTRY_MODE === "production" ? "global" :
+    "staging:" + registryRepo(env) + ":" + registryBranch(env) + ":" + registryPath(env);
+  return env.RG_STATE.get(env.RG_STATE.idFromName(name));
 }
-
 async function rateLimit(env, bucket, limit, windowSec) {
-  try {
-    return await stateStub(env).rateLimit(bucket, limit, windowSec);
-  } catch {
-    return { allowed: true, count: 0, limit: limit, reset: nowSec() + windowSec };
-  }
+  try { return await stateStub(env).rateLimit(bucket, limit, windowSec); }
+  catch { throw new ApiError(503, "STATE_UNAVAILABLE", "Proteção de requisições indisponível."); }
 }
 
 async function enforceRateLimit(env, bucket, limit, windowSec) {
@@ -429,81 +513,49 @@ async function consumeNonce(env, keyHash, nonce) {
   return true;
 }
 
-async function idempotencyLookup(env, key, reqHash) {
-  let row = null;
-  try {
-    row = await stateStub(env).idemGet(key);
-  } catch {
-    return null;
-  }
-  if (!row) return null;
-  if (row.reqHash !== reqHash) {
-    throw new ApiError(
-      409,
-      "IDEMPOTENCY_KEY_REUSED",
-      "Idempotency-Key já utilizada com um corpo diferente."
-    );
-  }
-  return { status: row.status, body: row.body };
+function idempotencyKey(request) {
+  const key = request.headers.get("idempotency-key");
+  if (key !== null && !IDEM_RE.test(key)) throw new ApiError(400, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key inválida.");
+  return key;
 }
-
-async function idempotencyStore(env, key, reqHash, status, body) {
-  try {
-    await stateStub(env).idemPut(key, { reqHash: reqHash, status: status, body: body, createdAt: nowSec() });
-  } catch {
-    /* noop */
-  }
+async function claimIdempotency(env, request, operation, id, keyHash, rawBody) {
+  const key = idempotencyKey(request);
+  if (key === null) return false;
+  const scope = await sha256Hex(JSON.stringify([operation, id, keyHash, key]));
+  let result;
+  try { result = await stateStub(env).idemClaim(scope, await sha256Hex(rawBody)); }
+  catch { throw new ApiError(503, "STATE_UNAVAILABLE", "Idempotência indisponível."); }
+  if (result === "conflict") throw new ApiError(409, "IDEMPOTENCY_KEY_REUSED", "Chave reutilizada com corpo diferente.");
+  return result === "repeat";
 }
-
-async function acquireLock(env, name) {
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      if (await stateStub(env).acquireLock(name, LOCK_TTL_MS)) return true;
-    } catch {
-      return false;
-    }
-    if (Date.now() > deadline) return false;
-    await new Promise((r) => setTimeout(r, 50 + Math.floor(Math.random() * 70)));
-  }
-}
-
-async function releaseLock(env, name) {
-  try {
-    await stateStub(env).releaseLock(name);
-  } catch {
-    /* noop */
-  }
-}
-
-/* ---- v1.3.0: helpers de tombstone ---- */
-
 async function tombstoneIdHash(env, id) {
-  return await hmacSha256Hex(env.TOMBSTONE_PEPPER || env.GITHUB_TOKEN || "qr-game", TOMBSTONE_DOMAIN + id);
+  return await hmacSha256Hex(env.TOMBSTONE_PEPPER, TOMBSTONE_DOMAIN + id);
 }
-
 async function tombstoneGet(env, idHash) {
-  try {
-    return await stateStub(env).tombstoneGet(idHash);
-  } catch {
-    throw new ApiError(503, "STATE_UNAVAILABLE", "Armazenamento de estado indisponível.");
-  }
+  try { return await stateStub(env).tombstoneGet(idHash); }
+  catch { throw new ApiError(503, "STATE_UNAVAILABLE", "Revogação indisponível."); }
 }
-
 async function tombstonePut(env, idHash, record) {
-  try {
-    return await stateStub(env).tombstonePut(idHash, record);
-  } catch {
-    throw new ApiError(503, "STATE_UNAVAILABLE", "Armazenamento de estado indisponível.");
-  }
+  try { return await stateStub(env).tombstonePut(idHash, record); }
+  catch { throw new ApiError(503, "STATE_UNAVAILABLE", "Revogação indisponível."); }
 }
-
-async function purgeUserEphemera(env, keyHash) {
-  try {
-    return await stateStub(env).purgeNonces(keyHash);
-  } catch {
-    return 0;
+async function revocation(env, reg, id) {
+  const idHash = await tombstoneIdHash(env, id);
+  const state = await tombstoneGet(env, idHash);
+  const durable = reg.deleted_users.find(d => d && d.id_hash === idHash);
+  if (state && durable && state.key_hash !== durable.key_hash) {
+    throw new ApiError(409, "REVOCATION_CONFLICT", "Revogação requer reconciliação administrativa.");
   }
+  return { idHash, record: state || (durable ? { ...durable, status: "complete" } : null) };
+}
+async function assertNotRevoked(env, reg, id) {
+  if ((await revocation(env, reg, id)).record) throw new ApiError(401, "ACCOUNT_DELETED", "Identidade revogada.");
+}
+async function assertCurrentKey(env, reg, id, publicKey) {
+  await assertNotRevoked(env, reg, id);
+  const user = findUser(reg, id);
+  if (!user || user.public_key !== publicKey) throw new ApiError(409, "IDENTITY_CHANGED", "Identidade alterada; operação recusada.");
+  return user;
 }
 
 function ghHeaders(env) {
@@ -517,18 +569,17 @@ function ghHeaders(env) {
 }
 
 function registryPath(env) {
-  return env.REGISTRY_PATH || DEFAULT_REGISTRY_PATH;
+  return env.REGISTRY_PATH;
 }
 
 async function ghReadFile(env, path) {
-  const res = await fetch(GH_API + "/repos/" + REPO + "/contents/" + path + "?ref=" + BRANCH, {
+  const res = await fetch(GH_API + "/repos/" + registryRepo(env) + "/contents/" + path.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(registryBranch(env)), {
     headers: ghHeaders(env),
   });
   if (res.status === 404) return { exists: false, sha: null, data: null };
   if (!res.ok) {
     throw new ApiError(502, "GITHUB_READ_FAILED", "Falha ao ler arquivo no GitHub.", {
       github_status: res.status,
-      path: path,
     });
   }
   const j = await res.json();
@@ -547,11 +598,11 @@ async function ghReadFile(env, path) {
 async function ghWriteFile(env, path, data, sha, message) {
   const body = {
     message: message,
-    branch: BRANCH,
+    branch: registryBranch(env),
     content: toBase64Utf8(JSON.stringify(data, null, 2) + "\n"),
   };
   if (sha) body.sha = sha;
-  const res = await fetch(GH_API + "/repos/" + REPO + "/contents/" + path, {
+  const res = await fetch(GH_API + "/repos/" + registryRepo(env) + "/contents/" + path.split("/").map(encodeURIComponent).join("/"), {
     method: "PUT",
     headers: ghHeaders(env),
     body: JSON.stringify(body),
@@ -560,7 +611,6 @@ async function ghWriteFile(env, path, data, sha, message) {
   if (!res.ok) {
     throw new ApiError(502, "GITHUB_WRITE_FAILED", "Falha ao gravar arquivo no GitHub.", {
       github_status: res.status,
-      path: path,
     });
   }
   const j = await res.json();
@@ -569,23 +619,17 @@ async function ghWriteFile(env, path, data, sha, message) {
 
 async function ghReadRegistry(env) {
   const r = await ghReadFile(env, registryPath(env));
-  if (!r.exists) {
-    return {
-      exists: false,
-      sha: null,
-      data: { version: SCHEMA_VERSION, users: [], referrals: [], deleted_users: [] },
-    };
-  }
+  if (!r.exists) throw new ApiError(503, "REGISTRY_NOT_FOUND", "Registro não disponível.");
   return { exists: true, sha: r.sha, data: normalizeRegistry(r.data) };
 }
-
 function normalizeRegistry(data) {
-  const reg = data && typeof data === "object" && !Array.isArray(data) ? data : {};
-  if (!Array.isArray(reg.users)) reg.users = [];
-  if (!Array.isArray(reg.referrals)) reg.referrals = [];
-  if (!Array.isArray(reg.deleted_users)) reg.deleted_users = [];
-  if (typeof reg.version !== "number") reg.version = SCHEMA_VERSION;
-  return reg;
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      data.version !== SCHEMA_VERSION || !Array.isArray(data.users) || !Array.isArray(data.referrals) ||
+      (data.deleted_users !== undefined && !Array.isArray(data.deleted_users))) {
+    throw new ApiError(502, "REGISTRY_CORRUPT", "Registro incompatível.");
+  }
+  if (!Array.isArray(data.deleted_users)) data.deleted_users = [];
+  return data;
 }
 
 function findUser(reg, id) {
@@ -603,41 +647,25 @@ function publicUser(u) {
 
 function referralEvent(r, viewerId) {
   return {
-    event_id: r.event_id,
-    type: "referral.created",
+    event_id: r.event_id, type: "referral.created",
     role: r.referrer_id === viewerId ? "referrer" : "referee",
-    referrer_id: r.referrer_id,
-    referee_id: r.referee_id,
-    created_at: r.created_at,
+    referrer_id: r.referrer_id, referee_id: r.referee_id, created_at: r.created_at,
+    ...(r.anonymized ? { anonymized: true } : {}),
   };
 }
-
 async function mutateRegistry(env, mutator, commitMessage) {
-  const lockName = "registry:" + registryPath(env);
-  const locked = await acquireLock(env, lockName);
-  try {
-    let lastErr = null;
-    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
-      const current = await ghReadRegistry(env);
-      const reg = normalizeRegistry(current.data);
-      const result = mutator(reg);
-      if (result && result.noop) return result.value;
-
-      reg.version = SCHEMA_VERSION;
-      reg.updated_at = new Date().toISOString();
-
-      const write = await ghWriteFile(env, registryPath(env), reg, current.sha, commitMessage);
-      if (write.conflict) {
-        lastErr = new ApiError(409, "REGISTRY_CONFLICT", "Conflito de escrita concorrente.");
-        await new Promise((r) => setTimeout(r, 60 + attempt * 90 + Math.floor(Math.random() * 60)));
-        continue;
-      }
-      return Object.assign({}, result.value, { commit: write.commit });
-    }
-    throw lastErr || new ApiError(409, "REGISTRY_CONFLICT", "Não foi possível gravar o registro.");
-  } finally {
-    if (locked) await releaseLock(env, lockName);
+  if (!env.localState) throw new ApiError(503, "STATE_UNAVAILABLE", "Escritor não serializado.");
+  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+    const current = await ghReadRegistry(env);
+    const reg = current.data;
+    const result = await mutator(reg);
+    if (result && result.noop) return result.value;
+    reg.updated_at = nowIso();
+    const write = await ghWriteFile(env, registryPath(env), reg, current.sha, commitMessage);
+    if (!write.conflict) return { ...result.value, commit: write.commit };
+    await new Promise(r => setTimeout(r, 60 + attempt * 90));
   }
+  throw new ApiError(409, "REGISTRY_CONFLICT", "Não foi possível gravar o registro.");
 }
 
 async function handleRoot(env) {
@@ -686,8 +714,8 @@ async function handleHealth(env) {
     out.storage.durable_object = false;
   }
   try {
-    const raw = await ghReadFile(env, registryPath(env));
-    const reg = normalizeRegistry(raw.data);
+    const raw = await ghReadRegistry(env);
+    const reg = raw.data;
     out.github.reachable = true;
     out.registry = {
       path: registryPath(env),
@@ -697,14 +725,14 @@ async function handleHealth(env) {
       referrals: reg.referrals.length,
       deleted_users: reg.deleted_users.length,
       updated_at: reg.updated_at || null,
-      user_fields: [...new Set(reg.users.flatMap((u) => (u && typeof u === "object" ? Object.keys(u) : [])))],
     };
   } catch (e) {
     out.status = "degraded";
     out.github.error = e instanceof ApiError ? e.code : "GITHUB_UNREACHABLE";
   }
   if (!out.storage.durable_object) out.status = "degraded";
-  return ok(out, out.status === "ok" ? 200 : 503);
+  return Response.json({ ...out, ok: out.status === "ok", data: out, request_id: crypto.randomUUID() },
+    { status: out.status === "ok" ? 200 : 503, headers: { ...CORS, "Cache-Control": "no-store" } });
 }
 
 async function handleUsersCheck(env, request) {
@@ -713,12 +741,13 @@ async function handleUsersCheck(env, request) {
   const r = await ghReadRegistry(env);
   const reg = normalizeRegistry(r.data);
   const user = findUser(reg, id);
+  const revoked = !!(await revocation(env, reg, id)).record;
   return ok({
     id: id,
     valid_format: true,
-    available: !user,
-    registered: !!user,
-    reason: user ? "ID_ALREADY_REGISTERED" : "ID_AVAILABLE",
+    available: !user && !revoked,
+    registered: !!user && !revoked,
+    reason: revoked ? "ID_TOMBSTONED" : user ? "ID_ALREADY_REGISTERED" : "ID_AVAILABLE",
     server_time: nowSec(),
   });
 }
@@ -740,6 +769,9 @@ async function handleReferralsValidate(env, request) {
   const reg = normalizeRegistry(r.data);
   const referee = findUser(reg, id);
   const referrer = findUser(reg, referredBy);
+  if ((await revocation(env, reg, id)).record || (await revocation(env, reg, referredBy)).record) {
+    return ok({ valid: false, reason: "ID_TOMBSTONED", message: "Identidade indisponível." });
+  }
 
   if (referee) {
     return ok({
@@ -777,91 +809,47 @@ async function handleReferralsValidate(env, request) {
 async function handleUsersRegister(env, request, rawBody) {
   const body = parseJsonBody(rawBody);
   const id = assertId(body.id, "id");
-  const publicKey = assertPublicKey(body.public_key);
-  const referredBy =
-    body.referred_by === undefined || body.referred_by === null
-      ? null
-      : assertId(body.referred_by, "referred_by");
-
+  const publicKey = await validateNewPublicKey(body.public_key);
+  const referredBy = body.referred_by == null ? null : assertId(body.referred_by, "referred_by");
   const h = authHeaders(request);
   const ts = assertAuthHeadersPresent(h);
-
-  const bodyHash = await sha256Hex(rawBody);
-  const message = canonicalString("POST", "/v1/users/register", ts, h.nonce, bodyHash);
-  const valid = await verifySignature(publicKey, message, h.signature);
-  if (!valid) {
-    throw new ApiError(401, "INVALID_SIGNATURE", "Assinatura inválida para a chave pública informada.");
-  }
-
+  if (h.id !== id) throw new ApiError(403, "IDENTITY_MISMATCH", "ID incompatível.");
+  const message = canonicalString("POST", "/v1/users/register", ts, h.nonce, await sha256Hex(rawBody));
+  if (!(await verifySignature(publicKey, message, h.signature))) throw new ApiError(401, "INVALID_SIGNATURE", "Assinatura inválida.");
   const keyHash = await sha256Hex(publicKey);
   await consumeNonce(env, keyHash, h.nonce);
-
-  if (referredBy && referredBy === id) {
-    throw new ApiError(400, "SELF_REFERRAL", "Um jogador não pode indicar a si mesmo.");
-  }
-
-  /* v1.3.0: impede reutilização de credenciais de conta excluída. */
-  const tomb = await tombstoneGet(env, await tombstoneIdHash(env, id));
-  if (tomb && tomb.key_hash === keyHash) {
-    throw new ApiError(
-      409,
-      "ID_TOMBSTONED",
-      "Este ID foi excluído. O cadastro exige uma nova chave pública."
-    );
-  }
-
-  const result = await mutateRegistry(
-    env,
-    (reg) => {
-      if (findUser(reg, id)) {
-        throw new ApiError(409, "ID_ALREADY_REGISTERED", "Este ID já está registrado.");
+  if (referredBy === id) throw new ApiError(400, "SELF_REFERRAL", "Autoindicação proibida.");
+  const repeated = await claimIdempotency(env, request, "register", id, keyHash, rawBody);
+  const result = await mutateRegistry(env, async reg => {
+    if ((await revocation(env, reg, id)).record) {
+      // Restrição provisória: não reutilizar ID excluído antes de decisão
+      // de produto e migração de gerações homologada.
+      throw new ApiError(409, "ID_TOMBSTONED", "ID revogado e indisponível.");
+    }
+    const existing = findUser(reg, id);
+    if (existing) {
+      if (repeated && existing.public_key === publicKey && (existing.referred_by || null) === referredBy) {
+        const referral = reg.referrals.find(r => r && r.referee_id === id && r.referrer_id === referredBy) || null;
+        return { noop: true, value: { user: publicUser(existing), referral } };
       }
-      let referrer = null;
-      if (referredBy) {
-        referrer = findUser(reg, referredBy);
-        if (!referrer) {
-          throw new ApiError(400, "REFERRER_NOT_FOUND", "O ID do indicador não existe.");
-        }
-        if (reg.referrals.some((x) => x && x.referee_id === id)) {
-          throw new ApiError(409, "REFERRAL_ALREADY_EXISTS", "Já existe uma indicação para este ID.");
-        }
-      }
-
-      const createdAt = new Date().toISOString();
-      const user = { id: id, public_key: publicKey, created_at: createdAt, referred_by: referredBy };
-      reg.users.push(user);
-
-      let referral = null;
-      if (referrer) {
-        referral = {
-          event_id: crypto.randomUUID(),
-          referrer_id: referredBy,
-          referee_id: id,
-          created_at: createdAt,
-        };
-        reg.referrals.push(referral);
-      }
-      return { value: { user: publicUser(user), referral: referral } };
-    },
-    "feat(qr-game): registrar jogador " + id + (referredBy ? " (indicado por " + referredBy + ")" : "")
-  );
-
-  return ok(
-    {
-      user: result.user,
-      referral: result.referral
-        ? {
-            event_id: result.referral.event_id,
-            referrer_id: result.referral.referrer_id,
-            referee_id: result.referral.referee_id,
-            created_at: result.referral.created_at,
-          }
-        : null,
-      commit: result.commit || null,
-      server_time: nowSec(),
-    },
-    201
-  );
+      throw new ApiError(409, "ID_ALREADY_REGISTERED", "Este ID já está registrado.");
+    }
+    if (referredBy) {
+      await assertNotRevoked(env, reg, referredBy);
+      if (!findUser(reg, referredBy)) throw new ApiError(400, "REFERRER_NOT_FOUND", "Indicador inexistente.");
+      if (reg.referrals.some(r => r && r.referee_id === id)) throw new ApiError(409, "REFERRAL_ALREADY_EXISTS", "Indicação existente.");
+    }
+    const createdAt = nowIso();
+    const user = { id, public_key: publicKey, created_at: createdAt, referred_by: referredBy };
+    reg.users.push(user);
+    let referral = null;
+    if (referredBy) {
+      referral = { event_id: crypto.randomUUID(), referrer_id: referredBy, referee_id: id, created_at: createdAt };
+      reg.referrals.push(referral);
+    }
+    return { value: { user: publicUser(user), referral } };
+  }, "feat(qr-game): registrar jogador");
+  return ok({ user: result.user, referral: result.referral || null, commit: result.commit || null, server_time: nowSec() }, 201);
 }
 
 async function authenticate(env, request, rawBody) {
@@ -874,6 +862,7 @@ async function authenticate(env, request, rawBody) {
 
   const r = await ghReadRegistry(env);
   const reg = normalizeRegistry(r.data);
+  await assertNotRevoked(env, reg, id);
   const user = findUser(reg, id);
   if (!user) throw new ApiError(401, "USER_NOT_FOUND", "ID não registrado.");
   if (typeof user.public_key !== "string" || !user.public_key) {
@@ -888,49 +877,43 @@ async function authenticate(env, request, rawBody) {
 
   const keyHash = await sha256Hex(user.public_key);
 
-  /* v1.3.0: tombstone revoga credenciais mesmo se um backup antigo
-     reintroduzir o registro do titular no arquivo do GitHub. */
-  const tomb = await tombstoneGet(env, await tombstoneIdHash(env, id));
-  if (tomb && tomb.key_hash === keyHash) {
-    throw new ApiError(401, "ACCOUNT_DELETED", "Conta excluída. Credenciais revogadas.");
-  }
-
   await consumeNonce(env, keyHash, h.nonce);
-  return { user: user, reg: reg };
+  return { user, reg, keyHash };
 }
 
-async function handleReferralsSync(env, request, rawBody) {
-  const auth = await authenticate(env, request, rawBody);
-  const user = auth.user;
-  const reg = auth.reg;
-  let body = {};
-  if (rawBody && rawBody.trim()) {
-    try {
-      body = JSON.parse(rawBody);
-    } catch {
-      throw new ApiError(400, "INVALID_JSON", "Corpo JSON inválido.");
-    }
+function eventOrder(a, b) {
+  const at = String(a.created_at), bt = String(b.created_at);
+  if (at !== bt) return at < bt ? -1 : 1;
+  const ai = String(a.event_id), bi = String(b.event_id);
+  return ai === bi ? 0 : ai < bi ? -1 : 1;
+}
+function decodeCursor(since) {
+  if (since == null || since === "") return null;
+  if (typeof since !== "string" || since.length > 1024) throw new ApiError(400, "INVALID_CURSOR", "Cursor inválido.");
+  if (!since.startsWith("v2:")) {
+    if (!Number.isFinite(Date.parse(since))) throw new ApiError(400, "INVALID_CURSOR", "Cursor inválido.");
+    return { created_at: since, event_id: "" }; // legado inclusivo; deduplicar por event_id
   }
-  const since = typeof body.since === "string" ? body.since : null;
-  const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 500);
-
-  let events = reg.referrals
-    .filter((x) => x && (x.referrer_id === user.id || x.referee_id === user.id))
-    .map((x) => referralEvent(x, user.id))
-    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
-
-  if (since) events = events.filter((e) => String(e.created_at) > since);
+  try {
+    const tuple = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(b64urlDecode(since.slice(3))));
+    if (!Array.isArray(tuple) || tuple.length !== 2 || typeof tuple[0] !== "string" ||
+        !Number.isFinite(Date.parse(tuple[0])) || typeof tuple[1] !== "string" || !tuple[1]) throw Error();
+    return { created_at: tuple[0], event_id: tuple[1] };
+  } catch { throw new ApiError(400, "INVALID_CURSOR", "Cursor inválido."); }
+}
+async function handleReferralsSync(env, request, rawBody) {
+  const { user, reg } = await authenticate(env, request, rawBody);
+  const body = parseJsonBody(rawBody);
+  const since = decodeCursor(body.since);
+  const limit = Math.min(Math.max(Math.trunc(Number(body.limit) || 100), 1), 500);
+  let events = reg.referrals.filter(r => r && (r.referrer_id === user.id || r.referee_id === user.id))
+    .map(r => referralEvent(r, user.id)).sort(eventOrder);
+  if (since) events = events.filter(e => eventOrder(e, since) > 0);
   const page = events.slice(0, limit);
-
-  return ok({
-    id: user.id,
-    events: page,
-    count: page.length,
-    total_matching: events.length,
-    cursor: page.length ? page[page.length - 1].created_at : since,
-    has_more: events.length > page.length,
-    server_time: nowSec(),
-  });
+  const last = page[page.length - 1];
+  return ok({ id: user.id, events: page, count: page.length, total_matching: events.length,
+    cursor: last ? "v2:" + b64urlEncode(enc.encode(JSON.stringify([last.created_at, last.event_id]))) : (body.since || null),
+    has_more: events.length > page.length, server_time: nowSec() });
 }
 
 async function handleAuthVerify(env, request, rawBody) {
@@ -946,289 +929,201 @@ async function handleAuthVerify(env, request, rawBody) {
 }
 
 async function handleRotateKey(env, request, rawBody) {
-  const auth = await authenticate(env, request, rawBody);
-  let body;
-  try {
-    body = JSON.parse(rawBody || "{}");
-  } catch {
-    throw new ApiError(400, "INVALID_JSON", "Corpo JSON inválido.");
+  const body = parseJsonBody(rawBody);
+  const newKey = await validateNewPublicKey(body.new_public_key);
+  const h = authHeaders(request);
+  const ts = assertAuthHeadersPresent(h);
+  const id = assertId(h.id, "X-QR-Id");
+  const idem = idempotencyKey(request);
+  const receiptKey = idem === null ? null : await sha256Hex(JSON.stringify(["rotate", id, idem]));
+  const current = await ghReadRegistry(env);
+  await assertNotRevoked(env, current.data, id);
+  const user = findUser(current.data, id);
+  if (!user?.public_key) throw new ApiError(401, "USER_NOT_FOUND", "ID não registrado.");
+  const reqHash = await sha256Hex(rawBody);
+  const canonical = canonicalString("POST", "/v1/auth/rotate-key", ts, h.nonce, reqHash);
+  const receipt = receiptKey === null ? null : await stateStub(env).rotationGet(receiptKey);
+  let authenticatedKey = user.public_key;
+  if (!(await verifySignature(authenticatedKey, canonical, h.signature))) {
+    if (!receipt || !(await verifySignature(receipt.oldKey, canonical, h.signature))) {
+      throw new ApiError(401, "INVALID_SIGNATURE", "Assinatura inválida.");
+    }
+    authenticatedKey = receipt.oldKey;
+    await consumeNonce(env, await sha256Hex(authenticatedKey), h.nonce);
+    if (receipt.reqHash !== reqHash) throw new ApiError(409, "IDEMPOTENCY_KEY_REUSED", "Chave reutilizada.");
+    if (receipt.newKey !== newKey || user.public_key !== newKey) throw new ApiError(409, "IDENTITY_CHANGED", "Rotação não confirmada.");
+    return ok({ id, rotated: true, already_rotated: true, commit: null, server_time: nowSec() });
   }
-  const newKey = assertPublicKey(body.new_public_key);
-
-  const result = await mutateRegistry(
-    env,
-    (reg) => {
-      const target = findUser(reg, auth.user.id);
-      if (!target) throw new ApiError(404, "USER_NOT_FOUND", "ID não registrado.");
-      if (target.public_key === newKey) {
-        return { noop: true, value: { id: auth.user.id, rotated: false } };
-      }
-      target.public_key = newKey;
-      target.key_rotated_at = new Date().toISOString();
-      return { value: { id: auth.user.id, rotated: true } };
-    },
-    "chore(qr-game): rotacionar chave do jogador " + auth.user.id
-  );
-
-  return ok(Object.assign({}, result, { server_time: nowSec() }));
+  await consumeNonce(env, await sha256Hex(authenticatedKey), h.nonce);
+  if (receipt && receipt.reqHash !== reqHash) throw new ApiError(409, "IDEMPOTENCY_KEY_REUSED", "Chave reutilizada.");
+  if (receipt && authenticatedKey !== receipt.oldKey && authenticatedKey !== receipt.newKey) {
+    throw new ApiError(409, "IDENTITY_CHANGED", "Recibo de geração anterior.");
+  }
+  await claimIdempotency(env, request, "rotate", id, await sha256Hex(authenticatedKey), rawBody);
+  if (receiptKey && !receipt) await stateStub(env).rotationPut(receiptKey, { reqHash, oldKey: authenticatedKey, newKey });
+  const result = await mutateRegistry(env, async reg => {
+    const target = await assertCurrentKey(env, reg, id, authenticatedKey);
+    if (target.public_key === newKey) return { noop: true, value: { id, rotated: true, already_rotated: true } };
+    target.public_key = newKey;
+    target.key_rotated_at = nowIso();
+    return { value: { id, rotated: true, already_rotated: false } };
+  }, "chore(qr-game): rotacionar chave");
+  return ok({ ...result, server_time: nowSec() });
 }
 
-/* =====================================================================
- * v1.3.0 — POST /v1/users/delete
- * Exclusão definitiva da conta do próprio titular.
- *
- * Ordem de execução (fail-safe):
- *   1. Valida identidade (X-QR-Id == body.id) e assinatura ECDSA P-256.
- *   2. Grava o tombstone no Durable Object  → credenciais revogadas de imediato.
- *   3. Remove o usuário e anonimiza os vínculos de indicação no registro GitHub.
- *   4. Confirma o tombstone e purga nonces efêmeros da chave.
- *   5. Só então retorna 200.
- * Se o passo 3 falhar, a conta permanece inacessível e a repetição
- * idempotente conclui a operação.
- * ===================================================================== */
+function hasReferences(reg, id) {
+  return reg.users.some(u => u && (String(u.id) === id || u.referred_by === id)) ||
+    reg.referrals.some(r => r && (r.referrer_id === id || r.referee_id === id));
+}
+
 async function handleUsersDelete(env, request, rawBody) {
   const body = parseJsonBody(rawBody);
   const h = authHeaders(request);
   const ts = assertAuthHeadersPresent(h);
-
-  if (!h.id) {
-    throw new ApiError(401, "AUTH_ID_MISSING", "Cabeçalho X-QR-Id é obrigatório.");
+  if (!h.id) throw new ApiError(401, "AUTH_ID_MISSING", "X-QR-Id obrigatório.");
+  const id = assertId(h.id, "X-QR-Id");
+  if (body.id != null && assertId(body.id, "id") !== id) throw new ApiError(403, "IDENTITY_MISMATCH", "Exclusão de terceiros proibida.");
+  const snapshot = (await ghReadRegistry(env)).data;
+  const { idHash, record } = await revocation(env, snapshot, id);
+  const user = findUser(snapshot, id);
+  if (record && !body.public_key && !user?.public_key) {
+    throw new ApiError(401, "ACCOUNT_DELETED", "Envie a chave pública para comprovar titularidade.");
   }
-  const headerId = assertId(h.id, "X-QR-Id");
-  const bodyId = body.id === undefined || body.id === null ? headerId : assertId(body.id, "id");
+  const publicKey = record ? assertPublicKey(body.public_key ?? user?.public_key) : user?.public_key;
+  if (!publicKey) throw new ApiError(401, "USER_NOT_FOUND", "Titularidade não comprovada.");
+  const keyHash = await sha256Hex(publicKey);
+  if (record && record.key_hash !== keyHash) throw new ApiError(403, "IDENTITY_MISMATCH", "Titularidade não comprovada.");
+  if (body.public_key != null && assertPublicKey(body.public_key) !== publicKey) {
+    throw new ApiError(403, "IDENTITY_MISMATCH", "Titularidade não comprovada.");
+  }
+  const message = canonicalString("POST", "/v1/users/delete", ts, h.nonce, await sha256Hex(rawBody));
+  if (!(await verifySignature(publicKey, message, h.signature))) throw new ApiError(401, "INVALID_SIGNATURE", "Assinatura inválida.");
+  await consumeNonce(env, keyHash, h.nonce);
+  await claimIdempotency(env, request, "delete", id, keyHash, rawBody);
 
-  if (bodyId !== headerId) {
-    throw new ApiError(
-      403,
-      "IDENTITY_MISMATCH",
-      "O id do corpo deve ser idêntico ao X-QR-Id. Exclusão de conta de terceiros é proibida."
-    );
+  if (user && user.public_key !== publicKey) throw new ApiError(409, "IDENTITY_CHANGED", "Registro requer reconciliação.");
+  const deletedAt = record?.deleted_at || nowIso();
+  const matches = d => d && d.id_hash === idHash && d.key_hash === keyHash;
+  const completed = record?.status === "complete" && !hasReferences(snapshot, id) && snapshot.deleted_users.some(matches);
+  if (completed) {
+    return ok({ deleted: true, completed: true, already_deleted: true, id, deleted_at: deletedAt,
+      referrals_anonymized: 0, registry_updated: false, commit: null, server_time: nowSec() });
   }
 
-  const idHash = await tombstoneIdHash(env, headerId);
-  const tomb = await tombstoneGet(env, idHash);
-
-  /* ---- Caminho idempotente: conta já excluída ---- */
-  if (tomb) {
-    const pk =
-      body.public_key === undefined || body.public_key === null ? null : assertPublicKey(body.public_key);
-    if (!pk) {
-      throw new ApiError(
-        401,
-        "ACCOUNT_DELETED",
-        "Conta já excluída. Reenvie a solicitação com public_key para confirmação idempotente."
-      );
+  // Pendente não confirma exclusão. Retomar após falha com prova de titularidade.
+  await tombstonePut(env, idHash, { id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt, status: "pending" });
+  const result = await mutateRegistry(env, async reg => {
+    const current = findUser(reg, id);
+    if (current && current.public_key !== publicKey) throw new ApiError(409, "IDENTITY_CHANGED", "Registro requer reconciliação.");
+    if (reg.deleted_users.some(d => d && d.id_hash === idHash && !matches(d))) {
+      throw new ApiError(409, "REVOCATION_CONFLICT", "Revogação requer reconciliação.");
     }
-    const kh = await sha256Hex(pk);
-    if (kh !== tomb.key_hash) {
-      throw new ApiError(
-        403,
-        "IDENTITY_MISMATCH",
-        "A chave informada não corresponde ao titular da conta excluída."
-      );
+    const prior = reg.deleted_users.some(matches);
+    if (!hasReferences(reg, id) && prior) return { noop: true, value: { changed: false, anonymized: 0 } };
+    reg.users = reg.users.filter(u => !u || String(u.id) !== id);
+    for (const u of reg.users) if (u?.referred_by === id) u.referred_by = null;
+    let anonymized = 0;
+    for (const event of reg.referrals) {
+      if (!event) continue;
+      let touched = false;
+      if (event.referrer_id === id) { event.referrer_id = null; touched = true; }
+      if (event.referee_id === id) { event.referee_id = null; touched = true; }
+      if (touched) { event.anonymized = true; event.anonymized_at = deletedAt; anonymized++; }
     }
-    const message = canonicalString("POST", "/v1/users/delete", ts, h.nonce, await sha256Hex(rawBody));
-    if (!(await verifySignature(pk, message, h.signature))) {
-      throw new ApiError(401, "INVALID_SIGNATURE", "Assinatura inválida.");
-    }
-    await consumeNonce(env, kh, h.nonce);
-    return ok({
-      deleted: true,
-      already_deleted: true,
-      id: headerId,
-      deleted_at: tomb.deleted_at || null,
-      referrals_anonymized: 0,
-      registry_updated: false,
-      commit: null,
-      server_time: nowSec(),
-    });
+    if (!prior) reg.deleted_users.push({ id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt });
+    return { value: { changed: true, anonymized } };
+  }, "chore(qr-game): excluir conta");
+
+  const verified = (await ghReadRegistry(env)).data;
+  if (hasReferences(verified, id) || !verified.deleted_users.some(matches)) {
+    throw new ApiError(503, "DELETE_PENDING", "Exclusão ainda não confirmada.");
   }
-
-  /* ---- Caminho normal: autenticação completa ---- */
-  const auth = await authenticate(env, request, rawBody);
-  const keyHash = await sha256Hex(auth.user.public_key);
-
-  const lockName = "delete:" + headerId;
-  const locked = await acquireLock(env, lockName);
-  if (!locked) {
-    throw new ApiError(
-      409,
-      "DELETE_IN_PROGRESS",
-      "Exclusão já em andamento para esta conta. Repita com um novo nonce."
-    );
-  }
-
-  try {
-    const deletedAt = nowIso();
-
-    // 2) Tombstone primeiro — revoga credenciais antes de tocar no registro.
-    await tombstonePut(env, idHash, {
-      id_hash: idHash,
-      key_hash: keyHash,
-      deleted_at: deletedAt,
-      status: "pending",
-    });
-
-    // 3) Remoção do titular + anonimização dos vínculos de indicação.
-    const result = await mutateRegistry(
-      env,
-      (reg) => {
-        const idx = reg.users.findIndex((u) => u && String(u.id) === headerId);
-        if (idx === -1) return { noop: true, value: { removed: false, anonymized: 0 } };
-
-        reg.users.splice(idx, 1);
-
-        let anonymized = 0;
-        for (const r of reg.referrals) {
-          if (!r) continue;
-          let touched = false;
-          if (r.referee_id === headerId) {
-            r.referee_id = null;
-            touched = true;
-          }
-          if (r.referrer_id === headerId) {
-            r.referrer_id = null;
-            touched = true;
-          }
-          if (touched) {
-            r.anonymized = true;
-            r.anonymized_at = deletedAt;
-            anonymized++;
-          }
-        }
-
-        if (!Array.isArray(reg.deleted_users)) reg.deleted_users = [];
-        if (!reg.deleted_users.some((d) => d && d.id_hash === idHash)) {
-          reg.deleted_users.push({ id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt });
-        }
-
-        return { value: { removed: true, anonymized: anonymized } };
-      },
-      "chore(qr-game): excluir conta " + headerId
-    );
-
-    // 4) Confirma o tombstone e purga efêmeros.
-    await tombstonePut(env, idHash, {
-      id_hash: idHash,
-      key_hash: keyHash,
-      deleted_at: deletedAt,
-      status: "complete",
-    });
-    await purgeUserEphemera(env, keyHash);
-
-    // 5) Confirmação somente após conclusão efetiva.
-    return ok({
-      deleted: true,
-      already_deleted: false,
-      id: headerId,
-      deleted_at: deletedAt,
-      referrals_anonymized: result.anonymized || 0,
-      registry_updated: !!result.removed,
-      commit: result.commit || null,
-      server_time: nowSec(),
-    });
-  } finally {
-    await releaseLock(env, lockName);
-  }
+  await tombstonePut(env, idHash, { id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt, status: "complete" });
+  // Não purgar nonce consumido: a mesma assinatura não pode ser reutilizada.
+  return ok({ deleted: true, completed: true, already_deleted: false, id, deleted_at: deletedAt,
+    referrals_anonymized: result.anonymized || 0, registry_updated: !!result.changed,
+    commit: result.commit || null, server_time: nowSec() });
 }
 
 function clientIp(request) {
   return request.headers.get("cf-connecting-ip") || "unknown";
 }
 
-async function handleIdempotent(env, request, runner) {
-  const raw = await request.text();
-  const idemKey = request.headers.get("idempotency-key");
-  const reqHash = await sha256Hex(raw);
-
-  if (idemKey) {
-    if (!IDEM_RE.test(idemKey)) {
-      throw new ApiError(400, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key inválida (8-128 chars).");
-    }
-    const cached = await idempotencyLookup(env, idemKey, reqHash);
-    if (cached) {
-      return Response.json(cached.body, {
-        status: cached.status,
-        headers: Object.assign(
-          { "Cache-Control": "no-store", "Idempotent-Replay": "true" },
-          CORS
-        ),
-      });
-    }
-  }
-
-  const res = await runner(raw);
-  const bodyText = await res.clone().text();
-  if (idemKey && res.status < 500) {
-    await idempotencyStore(env, idemKey, reqHash, res.status, JSON.parse(bodyText));
-  }
-  return res;
+async function executeMutation(env, request) {
+  const raw = await readBoundedBody(request);
+  parseJsonBody(raw);
+  const url = new URL(request.url);
+  const input = { url: url.origin + url.pathname, headers: [...request.headers.entries()].filter(([key]) =>
+    ["content-type", "x-qr-id", "x-qr-timestamp", "x-qr-nonce", "x-qr-signature", "idempotency-key"].includes(key)), raw };
+  let result;
+  try { result = await stateStub(env).executeMutation(input); }
+  catch { throw new ApiError(503, "STATE_UNAVAILABLE", "Escritor indisponível; retente com novo nonce."); }
+  return new Response(result.body, { status: result.status,
+    headers: { ...CORS, "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" } });
 }
 
 async function handle(request, env) {
   const requestId = crypto.randomUUID();
   const url = new URL(request.url);
-  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const path = url.pathname;
 
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
   }
 
   try {
-    if (!env.GITHUB_TOKEN) {
-      throw new ApiError(503, "TOKEN_NOT_CONFIGURED", "Integração com o GitHub não configurada.");
-    }
+    assertConfiguration(env);
 
-    await enforceRateLimit(env, "ip:" + clientIp(request), 300, 60);
+    const ipHash = await hmacSha256Hex(env.TOMBSTONE_PEPPER, "rate-limit|v1|" + clientIp(request));
+    await enforceRateLimit(env, "ip:" + ipHash, 300, 60);
 
     if (path === "/" && request.method === "GET") return await handleRoot(env);
     if (path === "/v1/health" && request.method === "GET") return await handleHealth(env);
 
     if (path === "/v1/users/check") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
-      await enforceRateLimit(env, "check:" + clientIp(request), 60, 60);
+      await enforceRateLimit(env, "check:" + ipHash, 60, 60);
       return await handleUsersCheck(env, request);
     }
 
     if (path === "/v1/referrals/validate") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
-      await enforceRateLimit(env, "validate:" + clientIp(request), 60, 60);
+      await enforceRateLimit(env, "validate:" + ipHash, 60, 60);
       return await handleReferralsValidate(env, request);
     }
 
     if (path === "/v1/users/register") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
       assertJsonContentType(request);
-      await enforceRateLimit(env, "register:" + clientIp(request), 10, 60);
-      return await handleIdempotent(env, request, (raw) => handleUsersRegister(env, request, raw));
+      await enforceRateLimit(env, "register:" + ipHash, 10, 60);
+      return await executeMutation(env, request);
     }
 
     if (path === "/v1/users/delete") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
       assertJsonContentType(request);
-      await enforceRateLimit(env, "delete:" + clientIp(request), 5, 60);
-      return await handleIdempotent(env, request, (raw) => handleUsersDelete(env, request, raw));
+      await enforceRateLimit(env, "delete:" + ipHash, 5, 60);
+      return await executeMutation(env, request);
     }
 
     if (path === "/v1/referrals/sync") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
-      const raw = await request.text();
-      await enforceRateLimit(env, "sync:" + clientIp(request), 120, 60);
+      await enforceRateLimit(env, "sync:" + ipHash, 120, 60);
+      const raw = await readBoundedBody(request);
       return await handleReferralsSync(env, request, raw);
     }
 
     if (path === "/v1/auth/verify") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
-      const raw = await request.text();
-      await enforceRateLimit(env, "auth:" + clientIp(request), 120, 60);
+      await enforceRateLimit(env, "auth:" + ipHash, 120, 60);
+      const raw = await readBoundedBody(request);
       return await handleAuthVerify(env, request, raw);
     }
 
     if (path === "/v1/auth/rotate-key") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
-      const raw = await request.text();
-      await enforceRateLimit(env, "rotate:" + clientIp(request), 10, 60);
-      return await handleRotateKey(env, request, raw);
+      await enforceRateLimit(env, "rotate:" + ipHash, 10, 60);
+      return await executeMutation(env, request);
     }
 
     throw new ApiError(404, "NOT_FOUND", "Endpoint não encontrado.");
