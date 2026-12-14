@@ -25,7 +25,7 @@ enum class AdFormat(
   val officialTestUnitId: String,
   val isFullscreen: Boolean,
 ) {
-  BANNER("Banner", "ca-app-pub-3940256099942544/6300978111", false),
+  BANNER("Banner", "ca-app-pub-3940256099942544/9214589741", false),
   NATIVE("Native", "ca-app-pub-3940256099942544/2247696110", false),
   INTERSTITIAL("Interstitial", "ca-app-pub-3940256099942544/1033173712", true),
   REWARDED("Rewarded", "ca-app-pub-3940256099942544/5224354917", true),
@@ -94,6 +94,7 @@ data class AdMobModuleState(
   val environment: AdEnvironment = AdEnvironment.TEST_DEVELOPMENT,
   val sdkAdapterReady: Boolean = true,
   val umpStatus: UmpConsentStatus = UmpConsentStatus.REQUIRED,
+  val privacyOptionsRequired: Boolean = false,
   val isFullscreenAdActive: Boolean = false,
   val loadedFormats: Set<AdFormat> = emptySet(),
   val todayRewardedCount: Int = 0,
@@ -103,12 +104,18 @@ data class AdMobModuleState(
   val configs: Map<AdFormat, AdFormatConfig> = EconomyRulesConfig.defaultAdConfigs(),
 ) {
   val canLoadAds: Boolean
-    get() = umpStatus == UmpConsentStatus.OBTAINED || umpStatus == UmpConsentStatus.NOT_REQUIRED
+    get() = sdkAdapterReady && (umpStatus == UmpConsentStatus.OBTAINED || umpStatus == UmpConsentStatus.NOT_REQUIRED)
 }
 
 interface AdMobSdkBridge {
   fun preload(format: AdFormat, adUnitId: String): Boolean
   fun showFullscreen(format: AdFormat, adUnitId: String): Boolean
+}
+
+/** No synthetic success in the app runtime. Tests may explicitly supply the fake bridge. */
+class UnavailableAdMobSdkBridge : AdMobSdkBridge {
+  override fun preload(format: AdFormat, adUnitId: String) = false
+  override fun showFullscreen(format: AdFormat, adUnitId: String) = false
 }
 
 class StagingAdMobSdkBridge : AdMobSdkBridge {
@@ -122,7 +129,7 @@ class StagingAdMobSdkBridge : AdMobSdkBridge {
 }
 
 class AdMobCoordinator(
-  private val sdkBridge: AdMobSdkBridge = StagingAdMobSdkBridge(),
+  private val sdkBridge: AdMobSdkBridge = UnavailableAdMobSdkBridge(),
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
   private val _state = MutableStateFlow(AdMobModuleState())
@@ -132,6 +139,37 @@ class AdMobCoordinator(
   private val dailyImpressionCounts = mutableMapOf<AdFormat, Int>()
   private val processedTxIds = mutableSetOf<String>()
 
+  fun configureMvp(environment: AdEnvironment, bannerId: String, rewardedId: String) {
+    _state.update { current ->
+      current.copy(
+        environment = environment,
+        sdkAdapterReady = false,
+        umpStatus = UmpConsentStatus.REQUIRED,
+        loadedFormats = emptySet(),
+        configs = current.configs.mapValues { (format, config) ->
+          val unitId = when (format) {
+            AdFormat.BANNER -> bannerId
+            AdFormat.REWARDED -> rewardedId
+            else -> ""
+          }
+          config.copy(enabled = config.enabled && unitId.isNotBlank(), adUnitId = unitId)
+        },
+      )
+    }
+  }
+
+  /** Called exclusively after the real UMP and SDK checks in the application. */
+  fun updateSdkConsent(allowed: Boolean, privacyOptionsRequired: Boolean) {
+    _state.update {
+      it.copy(
+        sdkAdapterReady = allowed,
+        umpStatus = if (allowed) UmpConsentStatus.OBTAINED else UmpConsentStatus.REQUIRED,
+        privacyOptionsRequired = privacyOptionsRequired,
+        loadedFormats = emptySet(),
+      )
+    }
+  }
+
   fun hydrateDailyUsage(
     todayRewardedCount: Int,
     lastRewardedEpochMs: Long?,
@@ -140,6 +178,8 @@ class AdMobCoordinator(
     dailyImpressionCounts[AdFormat.REWARDED] = todayRewardedCount.coerceAtLeast(0)
     if (lastRewardedEpochMs != null && lastRewardedEpochMs > 0L) {
       lastImpressionEpochMs[AdFormat.REWARDED] = lastRewardedEpochMs
+    } else {
+      lastImpressionEpochMs.remove(AdFormat.REWARDED)
     }
     processedTxIds.clear()
     processedTxIds.addAll(knownTxIds)
@@ -261,9 +301,10 @@ class AdMobCoordinator(
     _state.update { it.copy(rewardedCooldownRemainingSec = remaining) }
   }
 
-  fun requestRewardedAdPresentation(
+  suspend fun requestRewardedAdPresentation(
     format: AdFormat = AdFormat.REWARDED,
     externalCallbackTxId: String? = null,
+    presentation: suspend (AdFormatConfig) -> Boolean = { sdkBridge.showFullscreen(it.format, it.adUnitId) },
   ): AdRewardOutcome {
     require(format == AdFormat.REWARDED || format == AdFormat.REWARDED_INTERSTITIAL) {
       "Apenas formatos recompensados podem conceder QR-XP."
@@ -292,10 +333,13 @@ class AdMobCoordinator(
 
     val config = _state.value.configs.getValue(format)
     _state.update { it.copy(isFullscreenAdActive = true) }
-    val shown = sdkBridge.showFullscreen(format, config.adUnitId)
-    if (!shown) {
+    val earned = try {
+      presentation(config)
+    } finally {
       _state.update { it.copy(isFullscreenAdActive = false) }
-      return AdRewardOutcome.Blocked("Anúncio indisponível no momento. Tente novamente em instantes.")
+    }
+    if (!earned) {
+      return AdRewardOutcome.Blocked("Anúncio indisponível ou encerrado sem recompensa. Tente novamente quando desejar.")
     }
 
     val nowMs = nowEpochMsProvider()

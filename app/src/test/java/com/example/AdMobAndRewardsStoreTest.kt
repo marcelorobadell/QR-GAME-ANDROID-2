@@ -14,13 +14,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.example.domain.ads.StagingAdMobSdkBridge
+import kotlinx.coroutines.test.runTest
 
 class AdMobAndRewardsStoreTest {
 
   @Test
-  fun `admob coordinator blocks presentation without UMP consent and enforces cooldown and daily cap`() {
+  fun `admob coordinator blocks presentation without UMP consent and enforces cooldown and daily cap`() = runTest {
     var fakeNowMs = 1_000_000L
-    val coordinator = AdMobCoordinator(nowEpochMsProvider = { fakeNowMs })
+    val coordinator = AdMobCoordinator(sdkBridge = StagingAdMobSdkBridge(), nowEpochMsProvider = { fakeNowMs })
 
     assertEquals(AdEnvironment.TEST_DEVELOPMENT, coordinator.state.value.environment)
     assertEquals(UmpConsentStatus.REQUIRED, coordinator.state.value.umpStatus)
@@ -56,6 +58,27 @@ class AdMobAndRewardsStoreTest {
     assertTrue(coordinator.requestRewardedAdPresentation(AdFormat.REWARDED) is AdRewardOutcome.Blocked)
   }
 
+  @Test
+  fun `real presentation credits only earned callbacks and blocks without consent`() = runTest {
+    val coordinator = AdMobCoordinator()
+    coordinator.configureMvp(AdEnvironment.TEST_DEVELOPMENT, AdFormat.BANNER.officialTestUnitId, AdFormat.REWARDED.officialTestUnitId)
+    var called = false
+    assertTrue(coordinator.requestRewardedAdPresentation(presentation = { called = true; true }) is AdRewardOutcome.Blocked)
+    assertFalse(called)
+    coordinator.updateSdkConsent(true, true)
+    assertTrue(coordinator.state.value.privacyOptionsRequired)
+    assertTrue(coordinator.requestRewardedAdPresentation(presentation = { false }) is AdRewardOutcome.Blocked)
+    assertEquals(0, coordinator.state.value.todayRewardedCount)
+    assertFalse(coordinator.state.value.isFullscreenAdActive)
+    val reward = coordinator.requestRewardedAdPresentation(presentation = { true })
+    assertTrue(reward is AdRewardOutcome.Credited)
+    assertEquals(80L, (reward as AdRewardOutcome.Credited).rewardXp)
+    assertEquals(1, coordinator.state.value.todayRewardedCount)
+    assertFalse(coordinator.state.value.configs.getValue(AdFormat.NATIVE).enabled)
+    coordinator.updateSdkConsent(false, true)
+    assertFalse(coordinator.state.value.canLoadAds)
+  }
+
   @Test(expected = IllegalArgumentException::class)
   fun `ad format config strictly forbids non-QR-XP reward units`() {
     AdFormatConfig(
@@ -69,9 +92,9 @@ class AdMobAndRewardsStoreTest {
   }
 
   @Test
-  fun `admob coordinator hydrates persisted daily count and deduplicates transaction ids`() {
+  fun `admob coordinator hydrates persisted daily count and deduplicates transaction ids`() = runTest {
     var fakeNowMs = 5_000_000L
-    val coordinator = AdMobCoordinator(nowEpochMsProvider = { fakeNowMs })
+    val coordinator = AdMobCoordinator(sdkBridge = StagingAdMobSdkBridge(), nowEpochMsProvider = { fakeNowMs })
     coordinator.grantUmpConsent()
     coordinator.hydrateDailyUsage(
       todayRewardedCount = 7,

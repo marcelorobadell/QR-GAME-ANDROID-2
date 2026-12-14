@@ -1,0 +1,175 @@
+package com.example.domain.ads
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import com.example.BuildConfig
+import com.google.android.libraries.ads.mobile.sdk.MobileAds
+import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
+import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
+import com.google.android.libraries.ads.mobile.sdk.common.AdRequest
+import com.google.android.libraries.ads.mobile.sdk.common.FullScreenContentError
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
+import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAd
+import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAdEventCallback
+import com.google.android.ump.ConsentInformation
+import com.google.android.ump.ConsentRequestParameters
+import com.google.android.ump.UserMessagingPlatform
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+
+/** SDK integration for the two MVP placements. No account IDs, fiscal data or balances are sent. */
+class RealAdMobRuntime(context: Context) {
+  private val appContext = context.applicationContext
+  private val consent by lazy { UserMessagingPlatform.getConsentInformation(appContext) }
+  private val consentMutex = Mutex()
+  private var initialization: CompletableDeferred<Boolean>? = null
+  private var consentChecked = false
+  private var consentAllowed = false
+
+  data class Status(val ready: Boolean, val privacyOptionsRequired: Boolean)
+  private fun privacyRequired() =
+    consent.privacyOptionsRequirementStatus == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+
+  suspend fun refreshConsent(activity: Activity, force: Boolean = false): Status =
+    withContext(Dispatchers.Main.immediate) {
+      consentMutex.withLock {
+        if (!BuildConfig.ADMOB_ENABLED || !activity.isUsableForAds()) return@withLock Status(false, false)
+        if (!consentChecked || force) {
+          consentAllowed = false
+          val updated = withTimeoutOrNull(30_000L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+              consent.requestConsentInfoUpdate(
+                activity, ConsentRequestParameters.Builder().build(),
+                { if (cont.isActive) cont.resume(true) },
+                { if (cont.isActive) cont.resume(false) },
+              )
+            }
+          } == true
+          if (!updated || !activity.isUsableForAds()) return@withLock Status(false, privacyRequired())
+          val completed = suspendCancellableCoroutine<Boolean> { cont ->
+            UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { error ->
+              if (cont.isActive) cont.resume(error == null)
+            }
+          }
+          consentChecked = completed
+          consentAllowed = completed && consent.canRequestAds()
+        }
+        Status(consentAllowed && consent.canRequestAds() && initializeIfAllowed(), privacyRequired())
+      }
+    }
+
+  suspend fun showPrivacyOptions(activity: Activity): Status =
+    withContext(Dispatchers.Main.immediate) {
+      if (!BuildConfig.ADMOB_ENABLED) return@withContext Status(false, false)
+      if (!privacyRequired()) return@withContext refreshConsent(activity, force = true)
+      consentMutex.withLock {
+        consentAllowed = false
+        if (!activity.isUsableForAds()) return@withLock Status(false, privacyRequired())
+        val completed = suspendCancellableCoroutine<Boolean> { cont ->
+          UserMessagingPlatform.showPrivacyOptionsForm(activity) { error ->
+            if (cont.isActive) cont.resume(error == null)
+          }
+        }
+        consentChecked = completed
+        consentAllowed = completed && consent.canRequestAds()
+        Status(consentAllowed && initializeIfAllowed(), privacyRequired())
+      }
+    }
+
+  private suspend fun initializeIfAllowed(): Boolean {
+    if (!consentAllowed || !consent.canRequestAds()) return false
+    val pending = initialization ?: CompletableDeferred<Boolean>().also { result ->
+      initialization = result
+      withContext(Dispatchers.IO) {
+        try {
+          MobileAds.initialize(appContext, InitializationConfig.Builder(BuildConfig.ADMOB_APP_ID).build()) {
+            result.complete(true)
+          }
+        } catch (e: Exception) {
+          result.complete(false)
+        }
+      }
+    }
+    val ready = withTimeoutOrNull(40_000L) { pending.await() } == true
+    if (!ready && pending.isCompleted) initialization = null
+    return ready
+  }
+
+  /** The only success path is the SDK's earned-reward callback, followed by dismissal. */
+  suspend fun presentRewarded(
+    activity: Activity,
+    unitId: String,
+    placementIsCurrent: () -> Boolean,
+  ): Boolean = withContext(Dispatchers.Main.immediate) {
+    if (!BuildConfig.ADMOB_ENABLED || !consentAllowed || !consent.canRequestAds() ||
+      unitId != BuildConfig.ADMOB_REWARDED_ID || unitId.isBlank() ||
+      !activity.isUsableForAds() || !placementIsCurrent()) return@withContext false
+
+    val ad = try {
+      withTimeoutOrNull(20_000L) {
+        suspendCancellableCoroutine<RewardedAd?> { cont ->
+          RewardedAd.load(AdRequest.Builder(unitId).build(), object : AdLoadCallback<RewardedAd> {
+            override fun onAdLoaded(ad: RewardedAd) {
+              activity.runOnUiThread {
+                if (cont.isActive) cont.resume(ad) else ad.destroy()
+              }
+            }
+            override fun onAdFailedToLoad(adError: LoadAdError) {
+              activity.runOnUiThread { if (cont.isActive) cont.resume(null) }
+            }
+          })
+        }
+      }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+      ?: return@withContext false
+
+    if (!activity.isUsableForAds() || !placementIsCurrent() || !consentAllowed || !consent.canRequestAds()) {
+      ad.destroy()
+      return@withContext false
+    }
+    withTimeoutOrNull(600_000L) {
+      suspendCancellableCoroutine<Boolean> { cont ->
+        var earned = false
+        var finished = false
+        fun finish(success: Boolean) {
+          if (finished) return
+          finished = true
+          ad.destroy()
+          if (cont.isActive) cont.resume(success)
+        }
+        ad.adEventCallback = object : RewardedAdEventCallback {
+          override fun onAdDismissedFullScreenContent() {
+            activity.runOnUiThread { finish(earned) }
+          }
+          override fun onAdFailedToShowFullScreenContent(fullScreenContentError: FullScreenContentError) {
+            activity.runOnUiThread { finish(false) }
+          }
+        }
+        cont.invokeOnCancellation { activity.runOnUiThread { finish(false) } }
+        try {
+          ad.show(activity) { activity.runOnUiThread { if (!finished) earned = true } }
+        } catch (e: Exception) { finish(false) }
+      }
+    } == true
+  }
+}
+
+fun Context.findAdActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findAdActivity()
+  else -> null
+}
+
+private fun Activity.isUsableForAds(): Boolean =
+  !isFinishing && !isDestroyed &&
+    ((this as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
