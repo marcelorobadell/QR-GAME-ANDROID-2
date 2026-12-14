@@ -1,6 +1,6 @@
 # ETAPA 10 — Preparação e liberação controlada em produção
 
-Data: 14/12/2026. Estado: planejada, execução não autorizada por este registro. Repositório marcelorobadell/QR-GAME-ANDROID-2; branch qa/security-hardening-20261214; PR #1 em rascunho. Não fazer merge, deploy, publicação, exclusão administrativa, alteração de credenciais ou dados de produção sem autorização específica.
+Data: 14/12/2026. Estado: em andamento; atividade 10.01 autorizada e concluída. Produção não autorizada. Repositório marcelorobadell/QR-GAME-ANDROID-2; branch qa/security-hardening-20261214; PR #1 em rascunho. Não fazer merge, deploy, publicação, exclusão administrativa, alteração de credenciais ou dados de produção sem autorização específica.
 
 ## Base e evidências preservadas
 - Worker v1.3.2: 37/37 regressões simuladas na versão candidata, 12 aprovações históricas por escopo (não reexecutadas); 33/33 testes reais em homologação.
@@ -10,7 +10,7 @@ Data: 14/12/2026. Estado: planejada, execução não autorizada por este registr
 - Referências: docs/01, docs/20, docs/21, cloudflare-worker/RESULTADO-HOMOLOGACAO-ETAPAS-05-07.md e [PR #1](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/pull/1).
 
 ## Atividades
-- [ ] **10.01 — Consolidação das pendências e evidências.** Reconciliar anotações, resultados e escopo da etapa 09 com documentação e código; classificar requisitos, falhas confirmadas, ressalvas e testes dispensados. Critério: rastreabilidade completa, sem classificar pendências como aprovadas.
+- [x] **10.01 — Consolidação das pendências e evidências.** Reconciliar anotações, resultados e escopo da etapa 09 com documentação e código; classificar requisitos, falhas confirmadas, ressalvas e testes dispensados. Critério: rastreabilidade completa, sem classificar pendências como aprovadas.
 - [ ] **10.02 — Unicidade global das IDs numéricas.** Auditar persistência automática no GitHub, autoridade do backend, normalização, concorrência e mensagens do Android. Validar com instalações independentes e IDs fictícias; impedir reutilização de IDs revogadas. Não armazenar senhas/chaves privadas no GitHub. Critério: somente uma identidade válida para cada ID global, inclusive sob concorrência, e mensagens coerentes.
 - [ ] **10.03 — Obrigatoriedade de conexão à internet.** Verificar e, se necessário, implementar bloqueio de utilização sem conexão na abertura e durante uso, mensagem clara e retomada segura. Preservar dados e idempotência nas interrupções durante operações online. Critério: bloqueio e recuperação demonstrados; não remover salvaguardas de rede. Os testes físicos 09/10 anteriores continuam dispensados.
 - [ ] **10.04 — Pendência do teste 15.** Investigar divergência de autenticação/exclusão da primeira conta fictícia; distinguir falha de login de remoção local efetiva. Verificar caminho de confirmação, chave e resposta remota. Corrigir somente falhas comprovadas e estabelecer procedimento seguro de reconciliação, com autorização para eventual operação administrativa. Critério: evidência de exclusão coerente ou decisão formal sobre risco residual; não apagar manualmente o JSON nem perder revogações.
@@ -24,4 +24,4 @@ Data: 14/12/2026. Estado: planejada, execução não autorizada por este registr
 - [ ] **10.12 — Validação pós-implantação e encerramento.** Verificar saúde, integridade, observabilidade, compatibilidade e operações autorizadas; comparar com baseline, aplicar plano de contingência se necessário conforme autorização, atualizar documentação e apresentar relatório final. Critério: evidências verificáveis e aceite do proprietário; nenhuma pendência crítica omitida.
 
 ## Controle
-0/12 atividades concluídas nesta etapa; o planejamento não constitui execução. Etapa 09 permanece registrada com ressalvas. A ordem proposta permite auditar primeiro, corrigir apenas o necessário, testar em homologação, e só então solicitar autorização de produção. Nenhuma modificação funcional ou de infraestrutura faz parte deste registro.
+1/12 atividades concluídas nesta etapa. Evidência: [10.01 — Consolidação](23%20-%20ETAPA%2010.01%20-%20CONSOLIDACAO.md). Próxima: 10.02, mediante orientação do proprietário. Etapa 09 permanece registrada com ressalvas. A ordem proposta permite auditar primeiro, corrigir apenas o necessário, testar em homologação, e só então solicitar autorização de produção. Nenhuma modificação funcional ou de infraestrutura faz parte deste registro.
