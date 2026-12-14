@@ -5,7 +5,7 @@
 ## Estado técnico e CI
 Android Kotlin/Compose Local-First, Room v4 (12 tabelas conforme docs/07), QR Friends via ECDSA P-256/HTTPS; backend/ Laravel legado desacoplado. app/build.gradle.kts: applicationId com.aistudio.qrcashgame.xkqzpm, versionName 1.0, versionCode 1, minSdk 24, targetSdk 36. Economia interna QR-COIN/U$-D/QR-XP sem resgate financeiro. Bridge AdMob staging, scanner Camera2/parser estrutural, exemplos debug, sem leitura automática ou SEFAZ online. Worker v1.2.0 contrato anterior, implantação não verificada nesta rodada; v1.3.0 candidato recebido em texto não homologado. Política HTML preparada, hospedagem não comprovada.
 
-32 execuções históricas Actions. [CI atual 49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), job 151811669035: build, assinatura, suíte e uploads success; logs BUILD SUCCESSFUL. APK 16778928194, relatório 16781081365. Certificado descartável SHA-256 8e086f76fe2ed3a39b27e57273a5e9f5ab53d4204dcfdf697a5d5093607744d2; não garante update. Histórico docs/19: 64/64 run 49303197520; 69/69 run 49311619615 (5 SecurityHardeningTest). Seis métodos @Test hoje em SecurityHardeningTest. Último relatório individual não extraído: não presumir contagem nem homologação física. Não executar testes apenas por documentação.
+32 execuções históricas Actions. [CI atual 49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), job 151811669035: build, assinatura, suíte e uploads success; logs BUILD SUCCESSFUL. APK 16778928194, relatório 16781081365. Certificado descartável SHA-256 8e086f76fe2ed3a39b27e57273a5e9f5ab53d4204dcfdf697a5d5093607744d2; não garante update. Histórico docs/19: 64/64 run 49303197520; 69/69 run 49311619615 (5 SecurityHardeningTest). Seis métodos @Test hoje em SecurityHardeningTest. Último relatório original recuperado: 70/70, 0 falhas/ignorados, 11 suítes; ver seção de evidências abaixo. Não presumir homologação física. Não executar testes apenas por documentação.
 
 ## Segurança (numeração original docs/19)
 | ID | Estado QA | Evidência/ação delimitada |
@@ -23,9 +23,9 @@ Android Kotlin/Compose Local-First, Room v4 (12 tabelas conforme docs/07), QR Fr
 | 01.11 | Bloqueado parcialmente | Auditoria Worker v1.3.0; código/configuração implantada e testes isolados não disponíveis |
 | 01.12 | Parcial | HTTPS e redirects false; replay/rate-limit Worker a comprovar |
 | 01.13 | Parcial | Gradle/manifesto/CI e inspeção anterior; dependências/advisories/Lint/release |
-| 01.14 | Parcial | CI verde, recuperar relatório individual e delimitar lacunas |
+| 01.14 | Parcial | CI 70/70 comprovado; delimitar lacunas fora da suíte |
 | 01.15 | Aprovado histórico; analisar impacto | docs/18/19, mudanças em auth/backup/ledger; não repetir roteiro completo |
-| 01.16 | CI confirmado; documentação parcial | runs 49311619615, 49334282873; consolidar evidências |
+| 01.16 | CI e relatório 70/70 confirmados; cobertura externa pendente | runs 49311619615, 49334282873; consolidar evidências |
 | 01.17 | Não homologado | Pendências acima, 02.02; encerrar somente após critérios |
 
 ## Homologações preservadas
@@ -54,7 +54,7 @@ Checklist mínimo docs/12 (distinto): 01.01 instalação/abertura aprovado; 01.0
 | 02.05 | Sem evidência suficiente | Play Console, pacote, versionCode, chave upload; não publicar |
 
 ## Inventário e limitações
-24 Markdown identificados e 1 HTML. Leitura/triagem documental e confronto focal de segurança/exclusão/API/scanner/ads/manifesto/Gradle/CI; não declarar confronto individual exaustivo. Design, economia, Ads e recuperação receberam conferência estática complementar (ver abaixo); infraestrutura legada, todas as suítes individuais e evidências externas não integralmente confrontados. HTML de publicação lido, preservado sem publicar. Históricos 18/19/16 preservados. Atualizados 18 Markdown existentes; criado este documento.
+24 Markdown identificados e 1 HTML. Leitura/triagem documental e confronto focal de segurança/exclusão/API/scanner/ads/manifesto/Gradle/CI; não declarar confronto individual exaustivo. Design, economia, Ads e recuperação receberam conferência estática complementar (ver abaixo); infraestrutura legada e evidências externas não integralmente confrontadas; relatório individual recuperado. HTML de publicação lido, preservado sem publicar. Históricos 18/19/16 preservados. Atualizados 18 Markdown existentes; criado este documento.
 - README.md — atualização pontual; histórico preservado.
 - docs/01 - PROMPT DE CONTINUACAO.md — atualização pontual; histórico preservado.
 - docs/02 - ARQUITETURA.md — atualização pontual; histórico preservado.
@@ -78,7 +78,38 @@ Checklist mínimo docs/12 (distinto): 01.01 instalação/abertura aprovado; 01.0
 - docs/publicacao/qr-game-privacy.html — artefato de publicação preservado.
 
 ## Governança
-Ler este documento, docs/18, 19, 12, 11 e 17 antes de propor testes. Recuperar evidência antes de reexecutar; justificativa individual por alterações diretas/indiretas, dependências, ambiente, exigência formal. Registrar atividade, motivo, arquivos, commit, testes/resultados/evidências, impacto sobre validações e pendências. Não encerrar atividade com documentação obrigatória desatualizada. Prioridade técnica autorizável: exclusão integral 02.02, Worker isolado e integração; depois segurança residual, assinatura, publicação e decisões produto/SDK. Nenhum código alterado por intenção desta auditoria. Auditoria integral pendente de confronto detalhado, evidências externas e relatório CI individual. Não declarar 100%.
+Ler este documento, docs/18, 19, 12, 11 e 17 antes de propor testes. Recuperar evidência antes de reexecutar; justificativa individual por alterações diretas/indiretas, dependências, ambiente, exigência formal. Registrar atividade, motivo, arquivos, commit, testes/resultados/evidências, impacto sobre validações e pendências. Não encerrar atividade com documentação obrigatória desatualizada. Prioridade técnica autorizável: exclusão integral 02.02, Worker isolado e integração; depois segurança residual, assinatura, publicação e decisões produto/SDK. Nenhum código alterado por intenção desta auditoria. Auditoria integral pendente de confronto detalhado, evidências externas e rastreabilidade de requisitos não automatizados. Não declarar 100%.
 
 ## Complemento documental — 14/12/2026
-Referência de documentação anterior 0461f11dccbec9a8de7d91f044699155bec9cc75; código auditado continua e371f69. Conferência de EconomyRulesConfig.kt, EconomyModels.kt, Color.kt, Theme.kt, Type.kt, CurrencyVisuals.kt, SplashOnboardingScreens.kt, AdMobCoordinator.kt, app/build.gradle.kts e PortableEcdsaKeyProvider.kt. Confirmados: regras econômicas e catálogo; ofertas demonstrativas apenas debug; tokens e fontes, textos do onboarding; Ads staging sem SDK e configurações padrão por formato; armazenamento ECDSA portátil e limites KDF/backup. A política HTML foi lida integralmente, sem publicação e sem evidência de hospedagem/canal operacional. Foram atualizados os seis Markdown restantes do inventário inicial e este documento central; total acumulado 24 Markdown preexistentes atualizados e um novo. Não confundir cobertura dos arquivos com comprovação exaustiva de cada item. Permanecem limitações externas e evidências individuais não recuperadas; nenhuma necessidade de repetir testes só para atualizar documentos.
+Referência de documentação anterior 0461f11dccbec9a8de7d91f044699155bec9cc75; código auditado continua e371f69. Conferência de EconomyRulesConfig.kt, EconomyModels.kt, Color.kt, Theme.kt, Type.kt, CurrencyVisuals.kt, SplashOnboardingScreens.kt, AdMobCoordinator.kt, app/build.gradle.kts e PortableEcdsaKeyProvider.kt. Confirmados: regras econômicas e catálogo; ofertas demonstrativas apenas debug; tokens e fontes, textos do onboarding; Ads staging sem SDK e configurações padrão por formato; armazenamento ECDSA portátil e limites KDF/backup. A política HTML foi lida integralmente, sem publicação e sem evidência de hospedagem/canal operacional. Foram atualizados os seis Markdown restantes do inventário inicial e este documento central; total acumulado 24 Markdown preexistentes atualizados e um novo. Não confundir cobertura dos arquivos com comprovação exaustiva de cada item. Permanecem limitações externas; as 70 evidências individuais foram recuperadas conforme seção posterior; nenhuma necessidade de repetir testes só para atualizar documentos.
+
+## Relatório original recuperado — 14/12/2026
+[Run 49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), código e371f69b32ec6835585cae679867207099df88df, job 151811669035, [artefato 16781081365](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873/artifacts/16781081365). ZIP original baixado e SHA-256 conferido com digest da API: 59c028bdad1a35a24465b1e4823c2f0018d961abc73650f67ef6341bb8e050e6. Gradle 9.3.1, tarefa :app:testDebugUnitTest. Índice geral e cada uma das 70 linhas individuais verificados: **70 aprovados, 0 falhas, 0 ignorados**, 11 suítes. Nenhum teste novo executado.
+
+| Suíte | Aprovados |
+|---|---:|
+| AdMobAndRewardsStoreTest | 4 |
+| EconomyGamificationAndFriendsTest | 4 |
+| EconomyMathTest | 6 |
+| ExampleRobolectricTest | 1 |
+| ExampleUnitTest | 1 |
+| LocalFirstArchitectureTest | 7 |
+| NfeQrParserAndFiscalScanTest | 4 |
+| QrFriendsIntegrationTest | 27 |
+| QrXpAndTechFoundationTest | 5 |
+| SecurityHardeningTest | 6 |
+| StartupMigrationAndCrashAuditTest | 5 |
+| **Total** | **70** |
+
+Os seis casos de SecurityHardeningTest, todos APROVADO — VÁLIDO para o código e371f69 e ambiente CI:
+- backupRejectsUnbalancedLedgerAndCrossAccountCollisionWithoutOverwrite
+- hmacFailureNeverFallsBackOrDeletesKey
+- invalidBackupKdfAndOversizedInputRejected
+- legacyPasswordKdfStillVerifies
+- localAccountDeletionRemovesOwnedRecordsAndKeysWithoutTouchingOtherAccount
+- remoteAuthenticationRequiresExplicitBooleanAndMatchingId
+
+Cobertura adicional verificada no relatório: 27 casos QR Friends abrangem IDs, assinaturas, clock skew, registro, sync, idempotência, rotação, migração, backup legado e portátil, compatibilidade API 24 simulada, UI, busca de segredos, recompensas, falhas de paginação e de transação. Startup cobre inicialização, migração, persistência de cadastro/login/scan/conversão/loja, sessão/autolock e overflow; demais suítes cobrem matemática, cofre, parsing estrutural, configuração econômica e Ads staging. Cada resultado pertence à suíte automatizada; não equivale a teste em dispositivo físico, rede real, SDK Ads real ou Worker implantado. Os 17 itens da revisão de segurança não são os 70 métodos do Gradle. Exclusão local automatizada aprovada não altera reprovação histórica de exclusão integral 02.02. Não repetir suíte pela mudança exclusivamente documental; revalidar somente mediante impacto comprovado ou exigência formal.
+
+### Reconciliação de homologações e serviços externos
+Históricos QR Friends 9/9, rotação e backup preservados conforme docs/18 e registros de continuidade de 14/12. Nenhuma nova aprovação física inferida. Checklist mínimo mantém 4 aprovados (1 com ressalva), 2 pendentes; exclusão integral reprovada. Worker 30/30 v1.1.1 isolado é histórico; candidato v1.3.0 com 0/20 declarados não homologado. Não disponível acesso administrativo ao Cloudflare nem Play Console nesta sessão; busca de conectores não encontrou integração direta apropriada. Repositório público de políticas consultado novamente: has_pages=false; URL HTTPS não acessível pela consulta externa. Não constitui prova de inexistência pública, apenas indisponibilidade de verificação; manter status de publicação não comprovada. Nenhuma alteração externa. Atualização documental realizada com evidências disponíveis; certificação integral de requisitos/serviços externos não concluída. Não exigir do proprietário repetição de testes apenas para documentação.

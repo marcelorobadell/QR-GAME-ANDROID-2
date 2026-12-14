@@ -84,3 +84,6 @@ Proprietário autorizou explicitamente excluir Conta01 de teste no aplicativo in
 
 ## Síntese vigente QA
 02.01 parcial: aviso implementado, política pública/canal/declaração a comprovar. 02.02 REPROVADO integral, local observado; não repetir agora. 02.03 parcial: manifesto fonte corrigido; 16 KB aprovado apenas no APK anterior identificado, não AAB. 02.04 parcial: transparência corrigida, CI verde; fiscal/loja não homologados. 02.05 painel e pacote/assinatura/versionCode a comprovar. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+## Reconciliação de evidências — 14/12/2026
+CI original e371f69: 70/70 aprovados, incluindo exclusão local isolada; não encerra exclusão integral 02.02. Consulta atual ao repositório público sistemacodigolucrativo/politicas_de_privacidade retorna has_pages=false e consulta externa à URL pretendida não conseguiu acessá-la. Hospedagem e atendimento externo continuam sem comprovação. Não houve acesso administrativo ao Play Console ou Cloudflare nesta sessão; status da ficha, pacote efetivamente publicado, upload/release e deploy do Worker não confirmados. Preservar todos os resultados históricos. Não houve nova publicação, deploy, teste ou alteração operacional.

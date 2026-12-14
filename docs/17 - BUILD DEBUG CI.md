@@ -36,4 +36,32 @@ Mudança de CI aplicada; confirmar a execução e existência do artefato antes 
 Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. [Artefato APK debug 16717331817](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682/artifacts/16717331817). Sem AAB release ou publicação nesta etapa.
 
 ## Evidência atual
-[49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), commit e371f69b32ec6835585cae679867207099df88df, job 151811669035: assembleDebug, apksigner, upload, testDebugUnitTest e relatório success; logs BUILD SUCCESSFUL. Artefatos APK 16778928194 e relatório 16781081365 não expirados na consulta. Certificado SHA-256 8e086f76fe2ed3a39b27e57273a5e9f5ab53d4204dcfdf697a5d5093607744d2, chave descartável confirmada em log; não garante update. Contagem individual atual não extraída; 69/69 é histórico 49311619615. Não reexecutar apenas para recuperar números. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+[49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), commit e371f69b32ec6835585cae679867207099df88df, job 151811669035: assembleDebug, apksigner, upload, testDebugUnitTest e relatório success; logs BUILD SUCCESSFUL. Artefatos APK 16778928194 e relatório 16781081365 não expirados na consulta. Certificado SHA-256 8e086f76fe2ed3a39b27e57273a5e9f5ab53d4204dcfdf697a5d5093607744d2, chave descartável confirmada em log; não garante update. Relatório original recuperado: 70/70 aprovados, 0 falhas, 0 ignorados, 11 suítes; 69/69 é histórico 49311619615. Não reexecutar apenas para recuperar números. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+## Relatório original recuperado — 14/12/2026
+[Run 49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), código e371f69b32ec6835585cae679867207099df88df, job 151811669035, [artefato 16781081365](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873/artifacts/16781081365). ZIP original baixado e SHA-256 conferido com digest da API: 59c028bdad1a35a24465b1e4823c2f0018d961abc73650f67ef6341bb8e050e6. Gradle 9.3.1, tarefa :app:testDebugUnitTest. Índice geral e cada uma das 70 linhas individuais verificados: **70 aprovados, 0 falhas, 0 ignorados**, 11 suítes. Nenhum teste novo executado.
+
+| Suíte | Aprovados |
+|---|---:|
+| AdMobAndRewardsStoreTest | 4 |
+| EconomyGamificationAndFriendsTest | 4 |
+| EconomyMathTest | 6 |
+| ExampleRobolectricTest | 1 |
+| ExampleUnitTest | 1 |
+| LocalFirstArchitectureTest | 7 |
+| NfeQrParserAndFiscalScanTest | 4 |
+| QrFriendsIntegrationTest | 27 |
+| QrXpAndTechFoundationTest | 5 |
+| SecurityHardeningTest | 6 |
+| StartupMigrationAndCrashAuditTest | 5 |
+| **Total** | **70** |
+
+Os seis casos de SecurityHardeningTest, todos APROVADO — VÁLIDO para o código e371f69 e ambiente CI:
+- backupRejectsUnbalancedLedgerAndCrossAccountCollisionWithoutOverwrite
+- hmacFailureNeverFallsBackOrDeletesKey
+- invalidBackupKdfAndOversizedInputRejected
+- legacyPasswordKdfStillVerifies
+- localAccountDeletionRemovesOwnedRecordsAndKeysWithoutTouchingOtherAccount
+- remoteAuthenticationRequiresExplicitBooleanAndMatchingId
+
+Cobertura adicional verificada no relatório: 27 casos QR Friends abrangem IDs, assinaturas, clock skew, registro, sync, idempotência, rotação, migração, backup legado e portátil, compatibilidade API 24 simulada, UI, busca de segredos, recompensas, falhas de paginação e de transação. Startup cobre inicialização, migração, persistência de cadastro/login/scan/conversão/loja, sessão/autolock e overflow; demais suítes cobrem matemática, cofre, parsing estrutural, configuração econômica e Ads staging. Cada resultado pertence à suíte automatizada; não equivale a teste em dispositivo físico, rede real, SDK Ads real ou Worker implantado. Os 17 itens da revisão de segurança não são os 70 métodos do Gradle. Exclusão local automatizada aprovada não altera reprovação histórica de exclusão integral 02.02. Não repetir suíte pela mudança exclusivamente documental; revalidar somente mediante impacto comprovado ou exigência formal.

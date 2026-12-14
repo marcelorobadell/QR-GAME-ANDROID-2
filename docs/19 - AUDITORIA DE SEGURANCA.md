@@ -134,4 +134,32 @@ Candidato `309ea84a1c36e0c2e2dca68eee81247d4e87d400` (branch `qa/security-harden
 Correções 01.01–01.07 e 01.10 compiladas e suíte automatizada verde; não declarar homologação integral dos itens só pelo CI. Reteste físico de biometria, proteção de backup e compatibilidade com dados existentes continuam necessários. 01.08 e 01.09 permanecem parcialmente mitigados; 01.11–01.14 e 01.16 ainda exigem revisão complementar. 01.17 não homologado. Próximo trabalho: tratar pendências de segurança e assinatura compatível, depois demais requisitos de conformidade e release sob autorização registrada. Nenhum AAB release gerado nesta rodada.
 
 ## Estado atualizado QA — 14/12/2026
-Tabelas anteriores são histórico. Referência e371f69b32ec6835585cae679867207099df88df, run [49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873) e job 151811669035 confirmam sucesso suíte, build e assinatura; artefatos 16781081365 e 16778928194. Teste de isolamento de exclusão adicional em SecurityHardeningTest.kt:128. Não presumir contagem atual. 01.01–07 corrigidos e CI verde; 01.08/09 mitigação parcial; 01.10 corrigido no manifesto, biometria física sem comprovação; 01.11–14/16 parcialmente abertos; 01.15 aprovado na baseline, analisar impacto; 01.17 não homologado. 02.02 exclusão integral reprovada, não repetir antes de correção remota. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+Tabelas anteriores são histórico. Referência e371f69b32ec6835585cae679867207099df88df, run [49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873) e job 151811669035 confirmam sucesso suíte, build e assinatura; artefatos 16781081365 e 16778928194. Teste de isolamento de exclusão adicional em SecurityHardeningTest.kt:128. Relatório original posteriormente recuperado: 70/70 aprovados, incluindo seis SecurityHardeningTest; não equivale à homologação dos 17 itens. 01.01–07 corrigidos e CI verde; 01.08/09 mitigação parcial; 01.10 corrigido no manifesto, biometria física sem comprovação; 01.11–14/16 parcialmente abertos; 01.15 aprovado na baseline, analisar impacto; 01.17 não homologado. 02.02 exclusão integral reprovada, não repetir antes de correção remota. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+## Relatório original recuperado — 14/12/2026
+[Run 49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), código e371f69b32ec6835585cae679867207099df88df, job 151811669035, [artefato 16781081365](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873/artifacts/16781081365). ZIP original baixado e SHA-256 conferido com digest da API: 59c028bdad1a35a24465b1e4823c2f0018d961abc73650f67ef6341bb8e050e6. Gradle 9.3.1, tarefa :app:testDebugUnitTest. Índice geral e cada uma das 70 linhas individuais verificados: **70 aprovados, 0 falhas, 0 ignorados**, 11 suítes. Nenhum teste novo executado.
+
+| Suíte | Aprovados |
+|---|---:|
+| AdMobAndRewardsStoreTest | 4 |
+| EconomyGamificationAndFriendsTest | 4 |
+| EconomyMathTest | 6 |
+| ExampleRobolectricTest | 1 |
+| ExampleUnitTest | 1 |
+| LocalFirstArchitectureTest | 7 |
+| NfeQrParserAndFiscalScanTest | 4 |
+| QrFriendsIntegrationTest | 27 |
+| QrXpAndTechFoundationTest | 5 |
+| SecurityHardeningTest | 6 |
+| StartupMigrationAndCrashAuditTest | 5 |
+| **Total** | **70** |
+
+Os seis casos de SecurityHardeningTest, todos APROVADO — VÁLIDO para o código e371f69 e ambiente CI:
+- backupRejectsUnbalancedLedgerAndCrossAccountCollisionWithoutOverwrite
+- hmacFailureNeverFallsBackOrDeletesKey
+- invalidBackupKdfAndOversizedInputRejected
+- legacyPasswordKdfStillVerifies
+- localAccountDeletionRemovesOwnedRecordsAndKeysWithoutTouchingOtherAccount
+- remoteAuthenticationRequiresExplicitBooleanAndMatchingId
+
+Cobertura adicional verificada no relatório: 27 casos QR Friends abrangem IDs, assinaturas, clock skew, registro, sync, idempotência, rotação, migração, backup legado e portátil, compatibilidade API 24 simulada, UI, busca de segredos, recompensas, falhas de paginação e de transação. Startup cobre inicialização, migração, persistência de cadastro/login/scan/conversão/loja, sessão/autolock e overflow; demais suítes cobrem matemática, cofre, parsing estrutural, configuração econômica e Ads staging. Cada resultado pertence à suíte automatizada; não equivale a teste em dispositivo físico, rede real, SDK Ads real ou Worker implantado. Os 17 itens da revisão de segurança não são os 70 métodos do Gradle. Exclusão local automatizada aprovada não altera reprovação histórica de exclusão integral 02.02. Não repetir suíte pela mudança exclusivamente documental; revalidar somente mediante impacto comprovado ou exigência formal.
