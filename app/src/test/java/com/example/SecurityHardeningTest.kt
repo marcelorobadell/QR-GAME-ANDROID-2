@@ -55,6 +55,17 @@ class SecurityHardeningTest {
     }.isFailure)
   }
 
+  @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+  @Test fun legacyPasswordKdfStillVerifies() {
+    val salt = ByteArray(16) { it.toByte() }
+    val spec = javax.crypto.spec.PBEKeySpec("LegacyPassword#123".toCharArray(), salt, 120_000, 256)
+    val hash = try { javax.crypto.SecretKeyFactory.getInstance(LocalCryptoVault.PBKDF2_ALGORITHM).generateSecret(spec).encoded }
+      finally { spec.clearPassword() }
+    val base64 = kotlin.io.encoding.Base64.Default
+    assertTrue(vault().verifyPassword("LegacyPassword#123", base64.encode(salt), base64.encode(hash), 120_000))
+    assertFalse(vault().verifyPassword("IncorrectPassword", base64.encode(salt), base64.encode(hash), 120_000))
+  }
+
   @Test fun remoteAuthenticationRequiresExplicitBooleanAndMatchingId() = runBlocking {
     val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
     val alias = crypto.defaultAlias("acct")

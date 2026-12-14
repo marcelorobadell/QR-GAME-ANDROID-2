@@ -2497,6 +2497,9 @@ class LocalEcosystemRepository(
 
       val acctDto = snapshot.account
       if (snapshot.schemaVersion !in 1..2) return@withContext BackupOperationOutcome.Failure("Versão de backup incompatível.")
+      if (acctDto.portableEcdsaKey != null && passphrase.length < 12) {
+        return@withContext BackupOperationOutcome.Failure("Backup de identidade portátil exige senha de pelo menos 12 caracteres.")
+      }
       if (!snapshot.hasConsistentEconomy() ||
         snapshot.receipts.any { it.accessKey.length != 44 || cryptoVault.sha256Hex(it.accessKey) != it.accessKeyHash } ||
         !acctDto.accountId.matches(Regex("[A-Za-z0-9-]{1,80}")) ||
@@ -2762,8 +2765,9 @@ class LocalEcosystemRepository(
         // Install portable key only after every SQL operation has succeeded. If commit fails,
         // remove only a key newly introduced by this import; never remove an existing alias.
         if (acctDto.portableEcdsaKey != null) {
-          if (!qrFriendsCrypto.hasKey(expectedAlias) && qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias) == null) createdAlias = expectedAlias
+          val existed = qrFriendsCrypto.hasKey(expectedAlias) || qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias) != null
           check(qrFriendsCrypto.restorePortableKey(expectedAlias, acctDto.portableEcdsaKey, requireNotNull(acctDto.remotePublicKeyBase64)))
+          if (!existed) createdAlias = expectedAlias
         }
         true
           }

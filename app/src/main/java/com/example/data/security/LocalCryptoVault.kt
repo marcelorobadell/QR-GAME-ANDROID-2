@@ -52,6 +52,7 @@ interface SecretKeyProvider {
 }
 
 class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
+  @Synchronized
   override fun getOrCreateAesKey(alias: String): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     if (ks.containsAlias(alias)) {
@@ -73,6 +74,7 @@ class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
     return keyGen.generateKey()
   }
 
+  @Synchronized
   override fun getOrCreateHmacKey(alias: String): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     if (ks.containsAlias(alias)) {
