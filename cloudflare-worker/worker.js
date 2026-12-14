@@ -4,14 +4,14 @@
  * Escopo: identificação de jogadores e sistema de indicações.
  * Não calcula saldos, cashback, recompensas, níveis, conquistas ou compras.
  *
- * v1.3.1 — candidato de correção CW-001–CW-011, sem homologação ou deploy.
+ * v1.3.2 — candidato de correção CW-001–CW-011 e X20, sem homologação ou deploy.
  * Original v1.3.0 preservado no commit 73d5b22. Ver CONTRATO-CANDIDATO.md.
  */
 
 import { DurableObject } from "cloudflare:workers";
 
 const SERVICE = "QR Game API";
-const API_VERSION = "1.3.1"; // candidato não homologado
+const API_VERSION = "1.3.2"; // candidato não homologado; reconciliação X20
 const SCHEMA_VERSION = 2;
 const AUTH_ALG = "ECDSA P-256 / SHA-256";
 
@@ -539,11 +539,73 @@ async function tombstonePut(env, idHash, record) {
   try { return await stateStub(env).tombstonePut(idHash, record); }
   catch { throw new ApiError(503, "STATE_UNAVAILABLE", "Revogação indisponível."); }
 }
+// Histórico autenticado de rotações: somente tags HMAC, sem chaves antigas
+// em texto claro. A prova da conta ativa acompanha a troca de chave no
+// mesmo CAS; a prova de revogação acompanha o tombstone em DO e registro.
+function validLineageShape(lineage) {
+  return lineage && Array.isArray(lineage.tags) && lineage.tags.length > 0 &&
+    lineage.tags.every(tag => typeof tag === "string" && /^[0-9a-f]{64}$/.test(tag)) &&
+    new Set(lineage.tags).size === lineage.tags.length &&
+    typeof lineage.seal === "string" && /^[0-9a-f]{64}$/.test(lineage.seal);
+}
+async function ancestorTag(env, idHash, user) {
+  return hmacSha256Hex(env.TOMBSTONE_PEPPER, JSON.stringify([
+    "rotation-ancestor|v1", idHash, user.created_at ?? null, user.public_key
+  ]));
+}
+async function lineageSeal(env, domain, idHash, keyHash, createdAt, tags) {
+  return hmacSha256Hex(env.TOMBSTONE_PEPPER, JSON.stringify([
+    domain, idHash, keyHash, createdAt, tags
+  ]));
+}
+async function readActiveLineage(env, idHash, user) {
+  if (user.key_lineage === undefined) return [];
+  const proof = user.key_lineage;
+  if (!validLineageShape(proof) || proof.seal !== await lineageSeal(
+    env, "active-lineage|v1", idHash, await sha256Hex(user.public_key),
+    user.created_at ?? null, proof.tags)) {
+    throw new ApiError(409, "LINEAGE_CONFLICT", "Histórico de rotação requer reconciliação.");
+  }
+  return [...proof.tags];
+}
+async function buildRotatedLineage(env, idHash, user, newKey) {
+  const tags = [...new Set([...(await readActiveLineage(env, idHash, user)),
+    await ancestorTag(env, idHash, user)])].sort();
+  return { tags, seal: await lineageSeal(env, "active-lineage|v1", idHash,
+    await sha256Hex(newKey), user.created_at ?? null, tags) };
+}
+async function buildRevokedLineage(env, idHash, user, keyHash) {
+  const tags = await readActiveLineage(env, idHash, user);
+  if (!tags.length) return undefined;
+  return { tags, seal: await lineageSeal(env, "revoked-lineage|v1", idHash, keyHash, null, tags) };
+}
+async function verifiedRevokedLineage(env, idHash, record) {
+  if (!record || record.lineage === undefined) return undefined;
+  const proof = record.lineage;
+  if (!validLineageShape(proof) || proof.seal !== await lineageSeal(
+    env, "revoked-lineage|v1", idHash, record.key_hash, null, proof.tags)) {
+    throw new ApiError(409, "LINEAGE_CONFLICT", "Histórico revogado requer reconciliação.");
+  }
+  return proof;
+}
+async function assertDeletionIdentity(env, idHash, user, publicKey, proof) {
+  if (!user || user.public_key === publicKey) return;
+  // Uma chave diferente só pode ser removida se for predecessora comprovada
+  // do mesmo ID e data de criação. Nunca aceitar uma chave desconhecida.
+  if (typeof user.public_key === "string" && proof &&
+      proof.tags.includes(await ancestorTag(env, idHash, user))) return;
+  throw new ApiError(409, "IDENTITY_CHANGED", "Registro requer reconciliação.");
+}
+function sameLineage(a, b) {
+  return (a?.seal ?? null) === (b?.seal ?? null) &&
+    JSON.stringify(a?.tags ?? null) === JSON.stringify(b?.tags ?? null);
+}
 async function revocation(env, reg, id) {
   const idHash = await tombstoneIdHash(env, id);
   const state = await tombstoneGet(env, idHash);
   const durable = reg.deleted_users.find(d => d && d.id_hash === idHash);
-  if (state && durable && state.key_hash !== durable.key_hash) {
+  if (state && durable && (state.key_hash !== durable.key_hash ||
+      !sameLineage(state.lineage, durable.lineage))) {
     throw new ApiError(409, "REVOCATION_CONFLICT", "Revogação requer reconciliação administrativa.");
   }
   return { idHash, record: state || (durable ? { ...durable, status: "complete" } : null) };
@@ -822,8 +884,8 @@ async function handleUsersRegister(env, request, rawBody) {
   const repeated = await claimIdempotency(env, request, "register", id, keyHash, rawBody);
   const result = await mutateRegistry(env, async reg => {
     if ((await revocation(env, reg, id)).record) {
-      // Restrição provisória: não reutilizar ID excluído antes de decisão
-      // de produto e migração de gerações homologada.
+      // Regra definitiva aprovada: IDs excluídos não são reutilizáveis,
+      // inclusive com uma nova chave pública.
       throw new ApiError(409, "ID_TOMBSTONED", "ID revogado e indisponível.");
     }
     const existing = findUser(reg, id);
@@ -964,6 +1026,8 @@ async function handleRotateKey(env, request, rawBody) {
   const result = await mutateRegistry(env, async reg => {
     const target = await assertCurrentKey(env, reg, id, authenticatedKey);
     if (target.public_key === newKey) return { noop: true, value: { id, rotated: true, already_rotated: true } };
+    const idHash = await tombstoneIdHash(env, id);
+    target.key_lineage = await buildRotatedLineage(env, idHash, target, newKey);
     target.public_key = newKey;
     target.key_rotated_at = nowIso();
     return { value: { id, rotated: true, already_rotated: false } };
@@ -1001,9 +1065,16 @@ async function handleUsersDelete(env, request, rawBody) {
   await consumeNonce(env, keyHash, h.nonce);
   await claimIdempotency(env, request, "delete", id, keyHash, rawBody);
 
-  if (user && user.public_key !== publicKey) throw new ApiError(409, "IDENTITY_CHANGED", "Registro requer reconciliação.");
+  // Só a chave mais recente revogada autentica a reconciliação. A prova
+  // dos antecessores foi criada por rotação autorizada, nunca pelo cliente.
+  const proof = record ? await verifiedRevokedLineage(env, idHash, record)
+    : (user ? await buildRevokedLineage(env, idHash, user, keyHash) : undefined);
+  await assertDeletionIdentity(env, idHash, user, publicKey, proof);
   const deletedAt = record?.deleted_at || nowIso();
-  const matches = d => d && d.id_hash === idHash && d.key_hash === keyHash;
+  const tombstone = { id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt,
+    ...(proof ? { lineage: proof } : {}) };
+  const matches = d => d && d.id_hash === idHash && d.key_hash === keyHash &&
+    sameLineage(d.lineage, proof);
   const completed = record?.status === "complete" && !hasReferences(snapshot, id) && snapshot.deleted_users.some(matches);
   if (completed) {
     return ok({ deleted: true, completed: true, already_deleted: true, id, deleted_at: deletedAt,
@@ -1011,10 +1082,10 @@ async function handleUsersDelete(env, request, rawBody) {
   }
 
   // Pendente não confirma exclusão. Retomar após falha com prova de titularidade.
-  await tombstonePut(env, idHash, { id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt, status: "pending" });
+  await tombstonePut(env, idHash, { ...tombstone, status: "pending" });
   const result = await mutateRegistry(env, async reg => {
     const current = findUser(reg, id);
-    if (current && current.public_key !== publicKey) throw new ApiError(409, "IDENTITY_CHANGED", "Registro requer reconciliação.");
+    await assertDeletionIdentity(env, idHash, current, publicKey, proof);
     if (reg.deleted_users.some(d => d && d.id_hash === idHash && !matches(d))) {
       throw new ApiError(409, "REVOCATION_CONFLICT", "Revogação requer reconciliação.");
     }
@@ -1030,7 +1101,7 @@ async function handleUsersDelete(env, request, rawBody) {
       if (event.referee_id === id) { event.referee_id = null; touched = true; }
       if (touched) { event.anonymized = true; event.anonymized_at = deletedAt; anonymized++; }
     }
-    if (!prior) reg.deleted_users.push({ id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt });
+    if (!prior) reg.deleted_users.push(tombstone);
     return { value: { changed: true, anonymized } };
   }, "chore(qr-game): excluir conta");
 
@@ -1038,7 +1109,7 @@ async function handleUsersDelete(env, request, rawBody) {
   if (hasReferences(verified, id) || !verified.deleted_users.some(matches)) {
     throw new ApiError(503, "DELETE_PENDING", "Exclusão ainda não confirmada.");
   }
-  await tombstonePut(env, idHash, { id_hash: idHash, key_hash: keyHash, deleted_at: deletedAt, status: "complete" });
+  await tombstonePut(env, idHash, { ...tombstone, status: "complete" });
   // Não purgar nonce consumido: a mesma assinatura não pode ser reutilizada.
   return ok({ deleted: true, completed: true, already_deleted: false, id, deleted_at: deletedAt,
     referrals_anonymized: result.anonymized || 0, registry_updated: !!result.changed,

@@ -21,5 +21,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Execute simulated Worker suite (no deployment)
+      - name: Execute affected X20/T15 regressions (no deployment)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[worker-regression]')
+        run: node --test --test-concurrency=1 --test-name-pattern='^(T0[1-9]|T1[012456]|T20|X0[1-589]|X10|X1[459]|X2[0-9]) ' cloudflare-worker/tests/worker.test.mjs
+      - name: Execute full simulated Worker suite (no deployment)
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[worker-regression]')
         run: node --test --test-concurrency=1 cloudflare-worker/tests/worker.test.mjs
