@@ -125,3 +125,16 @@ O proprietário forneceu o worker.js integral da versão que identifica como imp
 
 ## Encerramento da atualização documental
 Todos os 24 Markdown originais foram atualizados ao longo da atividade, com criação deste documento mestre. HTML de política preservado sem publicar. Fonte Worker v1.2.0, candidato v1.3.0 e relatório Android reconciliados com os registros disponíveis. As limitações de inspeção exaustiva, deploy/configuração independente e hospedagem da política permanecem explícitas. Nenhum AAB gerado ou envio à Play Store, conforme proprietário. Não é necessário solicitar mais arquivos do proprietário para esta atualização. Manter histórico, critérios de revalidação por impacto e pendências técnicas; não confundir encerramento documental com homologação ou release.
+
+## Etapa 02 do plano revisado — versionamento do candidato Worker v1.3.0 (14/12/2026)
+Motivo: preservar o código integral original sob controle de versão, permitindo correções pontuais sem reescrever o Worker. Autorização do proprietário limitada ao versionamento. Base anterior: `3c6472e0055f088c4e52bd6855ae7419dd8833b5`, branch `qa/security-hardening-20261214`. Os cinco arquivos abaixo foram recuperados de `QR-Game-Cloudflare-Worker-v1.3.0(1).zip` (CRC sem erro); os blobs Git correspondem byte a byte aos originais, cujos SHA-256 são registrados abaixo. Esta importação não é uma homologação.
+
+| Arquivo em `cloudflare-worker/` | Bytes | SHA-256 | Blob Git |
+|---|---:|---|---|
+| `worker.js` | 39473 | `f1c198a15e50efac123a7276e48f7b3f5799e25a44e1cbd98f74d189e4931c8e` | `c3305281e394a1790ea6f127b8eeb6f9edc7da04` |
+| `API.md` | 6973 | `1a13ab650bfee93f0475b6fb20b0e550edb2a958b25596e038b94958043aae7b` | `b5585456bcfff9af5692bd15f9a8465cbd0f5804` |
+| `ANDROID_INTEGRATION.md` | 10436 | `6e26ebe99f871dad7360c8e1fffe5172fa1072b6596d83f909cf2108e84f7fbe` | `f0ae5ba9b322cc01443d006130e0a02b073bc0b2` |
+| `TEST_PLAN.md` | 3622 | `5af7b12fa1b2356a5e21d760d611d6689a17b8bd12283a0852680b2c663473da` | `591de7628a41d250f00b0312bf333f4f27829d38` |
+| `REPORT.md` | 8147 | `a78f0607d52aef103c06e4a08f16992c43f0f413fd1fb58b2a2f194efb8739c6` | `94eec6a35ce8d6bde43c35c00ddde2630d96fa89` |
+
+O `worker.js` tem 1.244 linhas. O commit de importação adiciona somente esses cinco arquivos e atualiza docs/01 e docs/20; o workflow Android existente não dispara por push nesta branch. Nenhuma correção CW foi iniciada, nenhum teste funcional executado, nenhuma mudança em Android, build, Cloudflare, registro de dados, main ou develop. Preservar 70/70 testes Android e 9/9 homologações QR Friends por escopo; candidato continua com T01–T20 NÃO EXECUTADOS (0/20); exclusão integral 02.02 continua reprovada. A fonte v1.2.0 e o arquivo Wrangler não integram o ZIP; não confundir preservação da v1.3.0 com verificação do deployment efetivo. As afirmações dos documentos originais continuam sujeitas à auditoria registrada em docs/publicacao/AUDITORIA-WORKER-1.3.0.md. Próximo passo: etapa 03, correções CW-001–CW-011 mediante autorização. Decisões pendentes: reutilização de IDs, eventos de indicação compatíveis, retenção e titularidade externa. Staging isolado e homologação permanecem pendentes.
