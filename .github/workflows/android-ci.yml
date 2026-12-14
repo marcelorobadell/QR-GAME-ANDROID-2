@@ -3,13 +3,15 @@ name: QR Cash Game Android CI
 on:
   workflow_dispatch:
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, qa/security-hardening-20261214 ]
   pull_request:
     branches: [ main, develop ]
 
 jobs:
   android-build-and-test:
     runs-on: ubuntu-latest
+    env:
+      ORG_GRADLE_PROJECT_qrFriendsStaging: "${{ github.ref == 'refs/heads/qa/security-hardening-20261214' || github.head_ref == 'qa/security-hardening-20261214' }}"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -68,7 +70,7 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
+          name: ${{ env.ORG_GRADLE_PROJECT_qrFriendsStaging == 'true' && 'app-debug-staging-apk' || 'app-debug-apk' }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
