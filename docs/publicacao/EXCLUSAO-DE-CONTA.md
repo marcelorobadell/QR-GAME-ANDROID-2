@@ -25,3 +25,7 @@ Proprietário autorizou explicitamente excluir Conta01 de teste no aplicativo in
 
 ## Continuidade
 REPROVADO integral; local observado e teste de isolamento presente. Não solicitar nova exclusão no APK atual. Revalidação exige Worker seguro comprovado isoladamente, integração Android e conta sintética nova. [Estado atual](../20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+
+## Atualização vigente — atividade 10.04 (14/12/2026)
+Worker v1.3.2 possui endpoint autenticado /v1/users/delete aprovado em staging em cenários anteriores; Android exige confirmação remota estrita antes da limpeza local. Teste físico 15 mantém conta fictícia residual ativa; não se sabe se chave ou dados locais foram perdidos. Não presumir causa, não reexecutar exclusão sem identidade válida, não editar registro diretamente. Procedimento de recuperação, titularidade e suporte descrito em [auditoria 10.04–10.06](../25%20-%20ETAPA%2010.04%20A%2010.06%20-%20AUDITORIA%20E%20PENDENCIAS.md). 02.02 ainda não comprovado integralmente para produção; health produção 503, staging 200. Canal externo operacional e política final ainda a confirmar. Histórico anterior preservado.
