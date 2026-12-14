@@ -7,3 +7,45 @@
 - **Posicionamento Transparente:** Aplicativo Local-First exclusivamente de gamificação com economia virtual interna — sem mecânicas de azar/cassino, sem promessas de ganhos financeiros, sem saques em dinheiro real/PIX e sem representação enganosa de `U$-D` como moeda oficial ou dólar americano.
 - **Economia Virtual Interna & AdMob:** A `QR Store` utiliza exclusivamente saldo virtual interno `U$-D` (sem compra de moedas virtuais com dinheiro real), tendo o Google AdMob como única monetização financeira real autorizada para o proprietário do app.
 - **Zero Segredos & Integridade:** Nenhum token GitHub/PAT ou chave privada incorporado no código Android; proibição estrita de Dynamic Code Loading (`.dex`, `.jar`, `.so`).
+
+
+## 14/12/2026 — Etapa 02: conformidade mínima para envio ao Google Play
+
+Escopo acordado: versão funcional e conforme, sem repetir homologações anteriores; aplicar correções necessárias e documentar todas as alterações. Sem publicação/merge nem alteração de produção. Base inspecionada `1437b65ae9bf410d19b0cd5857ec73aeb9f5f2f0` (PR #1).
+
+| Item | Resultado | Evidência/pendência |
+|---|---|---|
+| 02.01 Privacidade e Segurança dos Dados | PENDENTE | A tela privacy em MainActivity era rascunho e omitia QR Friends. Corrigida a descrição do fluxo atual, preservando indicação de rascunho. Inventário abaixo. Política pública definitiva e canal de privacidade precisam de contato oficial, URL pública e declaração atualizada após AdMob. |
+| 02.02 Exclusão de conta/dados | PENDENTE | SecurityScreen -> deleteLocalAccount -> deleteActiveAccountLocally apaga tabelas locais; API atual não documenta endpoint de exclusão. Registros públicos, cache e histórico do GitHub exigem tratamento real. Corrigidas mensagens para não prometer exclusão remota. Google aceita solicitação via página web e canal de atendimento, sem automatização integral. Não eliminar contas reais nem publicar canal não operacional. |
+| 02.03 Permissões, segurança, dependências, Android/16 KB | PARCIAL | targetSdk 36, minSdk 24; manifesto fonte: INTERNET, ACCESS_NETWORK_STATE, VIBRATE, CAMERA, USE_BIOMETRIC, USE_FINGERPRINT max 27, allowBackup=false, cleartext=false. Sem armazenamento amplo. CI 49313246447 success. Inspeção do APK entregue do run 49311619615 (SHA256 5e387c8e9e4edd0460c9d92b73c9d8cc3a10f9fb644d4f76d11afe5cdfd709cd): oito arquivos .so (graphics.path/datastore_shared_counter, arm64-v8a/armeabi-v7a/x86/x86_64), todos PT_LOAD p_align=16384 e ZIP não comprimido com offset alinhado 16384. Aprovação do alinhamento deste APK, não do futuro AAB. Faltam Lint, dependências resolvidas/advisories e release após SDKs definitivos. |
+| 02.04 Economia virtual/transparência | PARCIAL | CurrencyUnit e EconomyRulesConfig mantêm QR-XP, QR-COIN, U$-D internos, sem resgate em dinheiro. StagingAdMobSdkBridge não é integração real. Simulação NFC-e e botão de exemplo limitados ao debug; campo de valor sem preenchimento fictício em release. Leitura automática ainda não implementada; não anunciar como pronta. Revisar ofertas demonstrativas e benefícios na entrega real. |
+| 02.05 Declarações Play | PENDENTE | roteiro preparado; painel privado não acessível, não declarar envio/aprovação. Nome final e categoria devem corresponder à ficha efetiva; versão atual applicationId com.aistudio.qrcashgame.xkqzpm/versionCode 1. Se atualização da ficha QR Studio, confirmar pacote original, chave de upload e versionCode superior ao publicado; não alterar identificador/assinatura sem validação. |
+
+### Inventário mínimo de dados para revisão do formulário (não é declaração submetida)
+- Local: usuário/nome, hash/salt da senha, chaves privadas protegidas, notas fiscais e valores, carteira, histórico, preferências e progresso. Não atribuir coleta remota desses campos ao QR Friends sem evidência. Backups externos sob responsabilidade do usuário, criptografados.
+- Remoto QR Friends: ID de conta numérica, chave pública, indicador/vínculos, datas e eventos; autenticação assinada e HTTPS; registro GitHub público. Considerar identificadores de usuário e interações/relacionamentos conforme taxonomia oficial; não marcar ausência de coleta. Revisar logs, IP e retenção do Cloudflare (fonte/console não disponível). Transparência explícita da exposição pública, finalidade de identidade e recompensa, prazo/critério de retenção, exclusão/revogação. Não enviar senhas nem chaves privadas em solicitações.
+- AdMob: SDK real ainda ausente. Antes de release consultar a divulgação da versão SDK integrada (identificadores do dispositivo/conta, localização aproximada, interações e diagnósticos conforme configuração), finalidade, compartilhamento, consentimento e retenção. Não presumir coleta de SDK ainda ausente nem omitir após integração.
+- Política pública final deve nomear app/desenvolvedor, contato de privacidade verificável, dados/uso/compartilhamento, segurança, retenção e exclusão; URL acessível, sem login, sem depender de PDF. Não publicar rascunho interno.
+
+### Caminho mínimo 02.02
+Canal de solicitação externo funcional (página pública com contato ou formulário) e link descobrível dentro do app. Fluxo operacional: verificar titularidade por meio proporcional e seguro, revogar/remover conta e dados associados no serviço e repositório, tratar dados de terceiros e cópias/cache/histórico públicos, informar retenções justificadas e prazo, confirmar conclusão ao titular. Não exigir reinstalação do app. Validar com registro isolado autorizado, sem tocar produção. O contrato Worker atual só oferece health/check/register/validate/sync/verify/rotate-key; não inventar endpoint.
+
+### Roteiro de declarações 02.05 (conferir após integração)
+- Classificação indicativa (questionário IARC real), público-alvo efetivo e conteúdo infantil; não inferir faixa etária por conta de outro app.
+- Presença de anúncios: sim para build final monetizado. Acesso para revisão: instruções de cadastro/login, QR Friends e funcionalidades bloqueadas; disponibilizar acesso legítimo ao revisor quando necessário. Não incluir credenciais na documentação pública.
+- Metadados: jogo de economia virtual, sem promessa de dinheiro real, sem validação fiscal oficial ou cupons inexistentes. Capturas correspondentes ao build final.
+- Segurança dos Dados, URL política e exclusão, formulários aplicáveis; revisão do pacote, versionCode, assinatura e requisitos de teste da conta na etapa de release.
+- Não afirmar conformidade integral nem aprovação Google.
+
+### Fontes oficiais consultadas em 14/12/2026
+- Dados e privacidade: https://support.google.com/googleplay/android-developer/answer/10144311
+- Exclusão: https://support.google.com/googleplay/android-developer/answer/13327111
+- Segurança dos Dados: https://support.google.com/googleplay/android-developer/answer/10787469
+- Target API: https://support.google.com/googleplay/android-developer/answer/11926878
+- 16 KB: https://developer.android.com/guide/practices/page-sizes
+- Metadados: https://support.google.com/googleplay/android-developer/answer/9898842
+- Preparar revisão: https://support.google.com/googleplay/android-developer/answer/9859455
+- AdMob dados: https://developers.google.com/admob/android/privacy/play-data-disclosure
+- Rewarded: https://support.google.com/admob/answer/7313578
+
+**Alterações desta rodada:** MainActivity (transparência de termos/privacidade), ProfileSettingsAndInfoScreens e QrCashViewModel (exclusão local explicitamente limitada), ScanScreen (controles de exemplo debug-only). Correções de redação não implementam exclusão remota. CI do novo commit a conferir. Nenhuma alteração em produção.

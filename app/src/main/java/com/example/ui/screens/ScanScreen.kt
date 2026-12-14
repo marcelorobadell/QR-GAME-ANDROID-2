@@ -122,7 +122,7 @@ fun ScanScreen(
   var autoFocusEnabled by remember { mutableStateOf(true) }
   var showManualEntry by remember { mutableStateOf(false) }
   var manualPayloadOrKey by remember { mutableStateOf("") }
-  var manualPurchaseReais by remember { mutableStateOf("185,40") }
+  var manualPurchaseReais by remember { mutableStateOf(if (com.example.BuildConfig.DEBUG) "185,40" else "") }
   var isProcessing by remember { mutableStateOf(false) }
   var pickedImageUri by remember { mutableStateOf<Uri?>(null) }
   var demoCounter by remember { mutableIntStateOf(1) }
@@ -410,7 +410,7 @@ fun ScanScreen(
         }
       }
 
-      Button(
+      if (com.example.BuildConfig.DEBUG) Button(
         onClick = { runSampleValidScan() },
         enabled = !isProcessing,
         modifier = Modifier
@@ -482,7 +482,7 @@ fun ScanScreen(
               color = colors.textPrimary,
               modifier = Modifier.weight(1f),
             )
-            TextButton(
+            if (com.example.BuildConfig.DEBUG) TextButton(
               onClick = {
                 manualPayloadOrKey = "https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx?p=${generateSampleValidKey(99)}|2|1|1|DEMO"
               },

@@ -476,7 +476,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     bodyText = "O QR CASH GAME é uma plataforma Local-First de gamificação com economia virtual exclusivamente interna. Não constitui cassino, jogo de azar, instituição financeira, conta bancária ou recrutamento multinível.\n\n" +
                       "• QR-COIN e U\$-D são moedas virtuais exclusivas do jogo, sem equivalência em dinheiro real, saques financeiros ou PIX.\n" +
                       "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.\n" +
-                      "• Os dados da conta ficam armazenados localmente neste aparelho; exporte backups criptografados para portabilidade.\n" +
+                      "• Credenciais locais, carteira e histórico fiscal ficam no aparelho. O QR Friends mantém uma identidade numérica e vínculos de indicação em registro remoto público; veja a Política de Privacidade. Exporte backups criptografados para portabilidade.\n" +
                       "• Este texto é técnico/interno e não substitui a publicação jurídica homologada após definição do controlador.",
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
@@ -490,7 +490,9 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                       "• Credenciais, carteira, histórico fiscal e conquistas permanecem exclusivamente no banco Room do seu dispositivo.\n" +
                       "• Backups portáteis são protegidos por criptografia AES-256-GCM com senha escolhida por você.\n" +
                       "• A desinstalação do app sem backup exportado acarreta perda permanente dos dados locais.\n" +
-                      "• Seleção de imagens via Android Photo Picker sem permissões amplas de armazenamento; exclusão local imediata disponível em Segurança.",
+                      "• O QR Friends envia ao serviço remoto a ID numérica, a chave pública ECDSA, a ID do indicador (se informada) e dados de autenticação/sincronização. O registro público no GitHub contém IDs, chaves públicas, vínculos e datas de registro/indicação. A senha da conta, chave privada, valores de notas e saldos não integram esse registro.\n" +
+                      "• A seleção de imagens utiliza o Android Photo Picker; a câmera exige permissão. A validação fiscal é estrutural e local, não uma consulta oficial à SEFAZ.\n" +
+                      "• Excluir os dados locais em Segurança não remove o registro remoto do QR Friends, nem as cópias de backup que você guardou fora do app. O canal de exclusão remota e a versão final da política devem ser disponibilizados antes da publicação.",
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )

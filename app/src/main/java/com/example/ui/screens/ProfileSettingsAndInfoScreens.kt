@@ -1090,7 +1090,7 @@ fun SecurityScreen(
         ) {
           Icon(Icons.Filled.DeleteForever, contentDescription = null)
           Spacer(modifier = Modifier.width(8.dp))
-          Text("Excluir Conta Local Definitivamente (LGPD)")
+          Text("Excluir conta e dados deste dispositivo")
         }
       }
     }
@@ -1140,7 +1140,7 @@ fun SecurityScreen(
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Confirmar Exclusão Local?", style = MaterialTheme.typography.headlineSmall, color = colors.dangerCoral)
             Text(
-              text = "Esta ação apaga permanentemente conta, histórico de notas, carteira, conversões e conquistas deste dispositivo. Só poderá recuperar se possuir um Backup Criptografado salvo fora do app.",
+              text = "Esta ação apaga a conta, notas, carteira, conversões e conquistas deste dispositivo. O registro remoto do QR Friends e backups externos não serão excluídos. Guarde seu ID e backup se precisar recuperar o acesso ou solicitar exclusão remota.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
@@ -1159,7 +1159,7 @@ fun SecurityScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = colors.dangerCoral, contentColor = Color.White),
                 modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("security_confirm_delete_btn"),
               ) {
-                Text("Excluir Tudo")
+                Text("Excluir dados locais")
               }
             }
           }

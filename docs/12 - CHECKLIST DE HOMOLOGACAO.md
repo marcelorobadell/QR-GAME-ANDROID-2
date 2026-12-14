@@ -28,3 +28,13 @@
 - [x] **Anotação 001:** nova localização da rotação em Configurações → Segurança aprovada pelo proprietário em 14/12/2026; CI da alteração aprovado. [Execução](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682).
 - [ ] **Validação complementar pré-release:** aparelhos físicos distintos e matriz API/versões, atualização com mesma assinatura, cadastro novo offline e reconexão, biometria, câmera, TalkBack, QR Store; confirmação detalhada de histórico restaurado, senha incorreta e integridade em dispositivo, rotação seguida de backup e comportamento com cópias simultâneas. Não inferir esses resultados do roteiro de nove testes.
 - [ ] **Pendente de decisões/SDKs externos (`docs/14`):** SDKs Maven (`play-services-ads`/UMP, ML Kit Barcode), definição final de cashback %, regra Rewarded AdMob, módulo aos `500 U$-D`, documentos jurídicos.
+
+## 14/12/2026 — Checklist mínimo acordado, etapa 01
+Resultados relatados pelo proprietário durante sessão física no APK corrigido entregue (não logs ADB):
+- 01.01 APROVADO — instalação e abertura funcionais; importação de backup.
+- 01.02 APROVADO COM RESSALVA — primeira tentativa de senha rejeitada e bloqueio de 60s observado; dados do app limpos pelo proprietário, backup restaurado, bloqueio configurado em 1 minuto e entrada normal. Proprietário aprovou; não houve confirmação explícita de solicitação de senha após inatividade nem de biometria. Não repetir integralmente; reteste pontual se necessário.
+- 01.03 PENDENTE — câmera, galeria e duplicidade, pulado pelo proprietário.
+- 01.04 PENDENTE — fluxo nota → QR Coin → conversão → QR Store, dependente de 01.03.
+- 01.05 APROVADO POR RELATO — navegação e estabilidade já verificadas pelo proprietário.
+- 01.06 APROVADO POR RELATO — backup restaurado com sucesso na versão corrigida, acesso à conta recuperado.
+4 aprovados (1 ressalva), 2 pendentes. Prosseguir etapa 02 sob solicitação do proprietário, sem homologar etapas incompletas. Consultar docs/11.

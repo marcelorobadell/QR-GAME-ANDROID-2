@@ -696,7 +696,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
       }
       _isBusy.value = false
       _feedbackMessage.value = if (deleted) {
-        "Todos os dados locais desta conta foram excluídos definitivamente (LGPD)."
+        "Dados locais desta conta excluídos. O registro remoto do QR Friends e backups externos não foram removidos."
       } else {
         "Nenhuma conta local ativa para excluir."
       }
