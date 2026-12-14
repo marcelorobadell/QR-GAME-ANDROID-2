@@ -54,11 +54,9 @@ interface SecretKeyProvider {
 class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
   override fun getOrCreateAesKey(alias: String): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = runCatching { ks.getKey(alias, null) as? SecretKey }.getOrNull()
-    if (existing != null) return existing
-
-    runCatching {
-      if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+    if (ks.containsAlias(alias)) {
+      return ks.getKey(alias, null) as? SecretKey
+        ?: error("Chave AES existente indisponível; recuperação explícita necessária.")
     }
 
     val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -226,12 +224,7 @@ class LocalCryptoVault(
   }
 
   fun encryptWithKeystore(plaintext: String): String {
-    return runCatching {
-      performAesGcmEncrypt(plaintext)
-    }.recoverCatching {
-      keyProvider.deleteKey(LOCAL_VAULT_AES_ALIAS)
-      performAesGcmEncrypt(plaintext)
-    }.getOrDefault("")
+    return performAesGcmEncrypt(plaintext)
   }
 
   private fun performAesGcmEncrypt(plaintext: String): String {

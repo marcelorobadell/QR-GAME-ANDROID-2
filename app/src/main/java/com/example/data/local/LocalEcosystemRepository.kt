@@ -208,6 +208,30 @@ class LocalEcosystemRepository(
     _lastXpEvent.value = null
   }
 
+  private fun walletIntegrityValid(wallet: LocalWalletEntity): Boolean =
+    cryptoVault.verifyWalletIntegrityDigest(wallet.integrityDigest, wallet.accountId,
+      wallet.qrCoinBalance, wallet.usdUnitMicros, wallet.qrXpBalance, wallet.pendingQrCoin, wallet.ruleVersion)
+
+  private suspend fun verifiedWallet(accountId: String): LocalWalletEntity? =
+    database.walletDao().getWallet(accountId)?.takeIf(::walletIntegrityValid)
+
+  private fun protectFiscalKey(value: String): String =
+    "enc-v1:" + cryptoVault.encryptWithKeystore(value)
+
+  private fun revealFiscalKey(value: String, hash: String): String? {
+    val plain = if (value.startsWith("enc-v1:")) cryptoVault.decryptWithKeystore(value.removePrefix("enc-v1:")) else value
+    return plain?.takeIf { cryptoVault.sha256Hex(it) == hash }
+  }
+
+  private suspend fun protectLegacyFiscalKeys(accountId: String) {
+    database.withTransaction {
+      database.receiptDao().listByAccount(accountId).filterNot { it.accessKey.startsWith("enc-v1:") }.forEach { receipt ->
+        val plain = revealFiscalKey(receipt.accessKey, receipt.accessKeyHash) ?: return@forEach
+        database.receiptDao().protectAccessKey(accountId, receipt.id, receipt.accessKey, protectFiscalKey(plain))
+      }
+    }
+  }
+
   private fun observeAccountState(accountId: String): Flow<LocalEcosystemState> {
     val coreFlow = combine(
       database.accountDao().observeAccount(accountId),
@@ -245,6 +269,9 @@ class LocalEcosystemRepository(
         pendingQrCoin = wal.pendingQrCoin,
         ruleVersion = wal.ruleVersion,
       )
+      if (core.receipts.any { !it.accessKey.startsWith("enc-v1:") }) {
+        try { protectLegacyFiscalKeys(accountId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { /* Preserve unreadable legacy data. */ }
+      }
       val tier = EconomyRulesConfig.computeLevel(wal.qrXpBalance)
       val todayKey = currentDayKey()
       val invByProd = gam.inventory.associateBy { it.productId }
@@ -294,7 +321,7 @@ class LocalEcosystemRepository(
         receipts = core.receipts.map { r ->
           FiscalReceipt(
             id = r.id,
-            accessKey = r.accessKey,
+            accessKey = revealFiscalKey(r.accessKey, r.accessKeyHash).orEmpty(),
             merchantName = r.merchantName,
             merchantCategory = r.merchantCategory,
             uf = r.uf,
@@ -692,7 +719,7 @@ class LocalEcosystemRepository(
 
       val account = database.accountDao().getById(accountId)
         ?: return@withTransaction FiscalScanOutcome.Invalid("Conta local não encontrada.")
-      val wallet = database.walletDao().getWallet(accountId)
+      val wallet = verifiedWallet(accountId)
         ?: return@withTransaction FiscalScanOutcome.Invalid("Carteira local não encontrada.")
 
       val effectiveCents = parsed.extractedAmountCents
@@ -709,7 +736,7 @@ class LocalEcosystemRepository(
       val receiptEntity = LocalReceiptEntity(
         id = "rcp-${UUID.randomUUID().toString().take(8)}",
         accountId = accountId,
-        accessKey = parsed.accessKey,
+        accessKey = protectFiscalKey(parsed.accessKey),
         accessKeyHash = parsed.accessKeyHash,
         merchantName = effectiveMerchant,
         merchantCategory = "Supermercado",
@@ -798,7 +825,7 @@ class LocalEcosystemRepository(
 
       val domainReceipt = FiscalReceipt(
         id = receiptEntity.id,
-        accessKey = receiptEntity.accessKey,
+        accessKey = parsed.accessKey,
         merchantName = receiptEntity.merchantName,
         merchantCategory = receiptEntity.merchantCategory,
         uf = receiptEntity.uf,
@@ -829,7 +856,7 @@ class LocalEcosystemRepository(
     val nowMs = nowEpochMsProvider()
 
     database.withTransaction {
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction false
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction false
       if (wallet.qrCoinBalance < qrCoinsToConvert) return@withTransaction false
 
       val nextCoins = wallet.qrCoinBalance - qrCoinsToConvert
@@ -920,7 +947,7 @@ class LocalEcosystemRepository(
       if (existing != null && existing.isUnlocked) {
         return@withTransaction StorePurchaseOutcome.Rejected("Você já possui ${product.name} no seu inventário.")
       }
-      val wallet = database.walletDao().getWallet(accountId)
+      val wallet = verifiedWallet(accountId)
         ?: return@withTransaction StorePurchaseOutcome.Rejected("Carteira local indisponível.")
       if (wallet.usdUnitMicros < product.priceUsdMicros) {
         return@withTransaction StorePurchaseOutcome.Rejected("Saldo insuficiente em U\$-D para adquirir ${product.name}.")
@@ -1032,7 +1059,7 @@ class LocalEcosystemRepository(
     val done = database.withTransaction {
       val account = database.accountDao().getById(accountId) ?: return@withTransaction false
       if (account.lastCheckInDayKey == todayKey) return@withTransaction false
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction false
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction false
 
       val oldTier = EconomyRulesConfig.computeLevel(wallet.qrXpBalance)
       val nextXp = wallet.qrXpBalance + bonusXp
@@ -1109,7 +1136,7 @@ class LocalEcosystemRepository(
     val claimed = database.withTransaction {
       val mission = database.missionDao().getMission(accountId, missionId) ?: return@withTransaction null
       if (mission.isClaimed || mission.progressCurrent < mission.progressTarget) return@withTransaction null
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction null
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction null
       val account = database.accountDao().getById(accountId) ?: return@withTransaction null
 
       val oldTier = EconomyRulesConfig.computeLevel(wallet.qrXpBalance)
@@ -1201,6 +1228,8 @@ class LocalEcosystemRepository(
     var leveledUpTier: UserLevelTier? = null
 
     val recorded = database.withTransaction {
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction false
+      val account = database.accountDao().getById(accountId) ?: return@withTransaction false
       val inserted = database.adRewardDao().insertIgnore(
         LocalAdRewardEntity(
           id = "ad-${UUID.randomUUID().toString().take(8)}",
@@ -1213,9 +1242,6 @@ class LocalEcosystemRepository(
         ),
       )
       if (inserted <= 0L) return@withTransaction false
-
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction false
-      val account = database.accountDao().getById(accountId) ?: return@withTransaction false
 
       val oldTier = EconomyRulesConfig.computeLevel(wallet.qrXpBalance)
       val nextXp = wallet.qrXpBalance + safeGain
@@ -1471,7 +1497,7 @@ class LocalEcosystemRepository(
         .coerceAtLeast(0L)
       if (complement <= 0L) return@withTransaction 0
 
-      val wallet = database.walletDao().getWallet(accountId)
+      val wallet = verifiedWallet(accountId)
         ?: error("Carteira local ausente ao complementar recompensa de indicado.")
       val idempotencyKey = "qr-friends-evt-$accountId-${targetEvent.eventId}"
       val nextUsd = wallet.usdUnitMicros + complement
@@ -2111,7 +2137,7 @@ class LocalEcosystemRepository(
           val complement = (EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS - existingEvent.rewardMicros)
             .coerceAtLeast(0L)
           if (complement > 0L) {
-            val wallet = database.walletDao().getWallet(accountId)
+            val wallet = verifiedWallet(accountId)
               ?: error("Carteira local ausente para complemento de indicado.")
             val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
             val nextUsd = wallet.usdUnitMicros + complement
@@ -2173,7 +2199,7 @@ class LocalEcosystemRepository(
       return EventApplyResult(inserted = false, rewarded = false)
     }
 
-    val wallet = database.walletDao().getWallet(accountId)
+    val wallet = verifiedWallet(accountId)
       ?: error("Carteira local ausente ao processar evento QR Friends.")
     val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
 
@@ -2428,7 +2454,8 @@ class LocalEcosystemRepository(
     }
 
     val json = backupSnapshotAdapter.toJson(snapshot)
-    val encryptedEnvelope = cryptoVault.encryptBackupJson(json, passphrase, nowEpochMsProvider())
+    val encryptedEnvelope = runCatching { cryptoVault.encryptBackupJson(json, passphrase, nowEpochMsProvider()) }
+      .getOrElse { return@withContext BackupOperationOutcome.Failure("Não foi possível criptografar o backup dentro dos limites de segurança.") }
     BackupOperationOutcome.ExportReady(
       encryptedEnvelopeJson = encryptedEnvelope,
       summary = "Backup criptografado AES-256-GCM pronto (${snapshot.receipts.size} notas, ${snapshot.ledger.size} lançamentos).",
@@ -2453,9 +2480,24 @@ class LocalEcosystemRepository(
 
       val acctDto = snapshot.account
       if (snapshot.schemaVersion !in 1..2) return@withContext BackupOperationOutcome.Failure("Versão de backup incompatível.")
+      if (!snapshot.hasConsistentEconomy() ||
+        snapshot.receipts.any { it.accessKey.length != 44 || cryptoVault.sha256Hex(it.accessKey) != it.accessKeyHash } ||
+        !acctDto.accountId.matches(Regex("[A-Za-z0-9-]{1,80}")) ||
+        acctDto.passwordIterations !in LocalCryptoVault.LEGACY_PBKDF2_ITERATIONS..LocalCryptoVault.PBKDF2_ITERATIONS) {
+        return@withContext BackupOperationOutcome.Failure("Backup rejeitado: dados econômicos ou identidade inconsistentes.")
+      }
+      val expectedAlias = acctDto.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(acctDto.accountId)
+      val aliasBase = qrFriendsCrypto.defaultAlias(acctDto.accountId)
+      if (expectedAlias != aliasBase &&
+        !expectedAlias.matches(Regex(Regex.escape(aliasBase) + "(?:_rot_[0-9]+(?:_next)?|_g[0-9]+)"))) {
+        return@withContext BackupOperationOutcome.Failure("Backup rejeitado: alias de chave não pertence à conta.")
+      }
       val nowMs = nowEpochMsProvider()
 
-      val restored = syncMutex.withLock { database.withTransaction {
+      val restored = syncMutex.withLock {
+        var createdAlias: String? = null
+        try {
+          database.withTransaction {
         // Evita colisão de username ou referralId com outra conta local distinta
         val sameUsername = database.accountDao().getByUsername(acctDto.username)
         if (sameUsername != null && sameUsername.accountId != acctDto.accountId) {
@@ -2466,19 +2508,15 @@ class LocalEcosystemRepository(
           return@withTransaction false
         }
 
-        val expectedAlias = acctDto.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(acctDto.accountId)
         val existingAccount = database.accountDao().getById(acctDto.accountId)
         if (existingAccount?.pendingRotationKeyAlias != null) return@withTransaction false
-        if (existingAccount != null && existingAccount.remoteKeyAlias?.let { qrFriendsCrypto.hasKey(it) } == true &&
-          existingAccount.remotePublicKeyBase64 != acctDto.remotePublicKeyBase64) return@withTransaction false
-        if (acctDto.portableEcdsaKey != null) {
-          val expectedPublic = acctDto.remotePublicKeyBase64 ?: return@withTransaction false
-          if (!qrFriendsCrypto.restorePortableKey(expectedAlias, acctDto.portableEcdsaKey, expectedPublic)) {
-            return@withTransaction false
-          }
-        }
+        if (existingAccount != null && (existingAccount.username != acctDto.username ||
+          existingAccount.referralId != acctDto.referralId ||
+          (existingAccount.remotePublicKeyBase64 != null && existingAccount.remotePublicKeyBase64 != acctDto.remotePublicKeyBase64))) return@withTransaction false
+        if (acctDto.portableEcdsaKey != null && acctDto.remotePublicKeyBase64 == null) return@withTransaction false
         clearAccountTables(acctDto.accountId)
-        val localPubOnDevice = qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias)
+        val localPubOnDevice = if (acctDto.portableEcdsaKey != null) acctDto.remotePublicKeyBase64
+          else qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias)
         val restoredRemoteStatus: String
         val restoredKeyAlias: String?
         val restoredSyncError: String?
@@ -2499,8 +2537,7 @@ class LocalEcosystemRepository(
           restoredSyncError = null
         }
 
-        database.accountDao().upsert(
-          LocalAccountEntity(
+        val restoredAccount = LocalAccountEntity(
             accountId = acctDto.accountId,
             username = acctDto.username,
             displayName = acctDto.displayName,
@@ -2525,8 +2562,9 @@ class LocalEcosystemRepository(
             remoteKeyAlias = restoredKeyAlias,
             remotePublicKeyBase64 = acctDto.remotePublicKeyBase64,
             lastReferralSyncError = restoredSyncError,
-          ),
-        )
+          )
+        if (existingAccount == null) database.accountDao().insert(restoredAccount)
+        else database.accountDao().update(restoredAccount)
 
         val freshDigest = cryptoVault.computeWalletIntegrityDigest(
           accountId = acctDto.accountId,
@@ -2554,7 +2592,7 @@ class LocalEcosystemRepository(
             LocalReceiptEntity(
               id = r.id,
               accountId = acctDto.accountId,
-              accessKey = r.accessKey,
+              accessKey = protectFiscalKey(r.accessKey),
               accessKeyHash = r.accessKeyHash,
               merchantName = r.merchantName,
               merchantCategory = r.merchantCategory,
@@ -2704,9 +2742,23 @@ class LocalEcosystemRepository(
             createdAtEpochMs = nowMs,
           ),
         )
+        // Install portable key only after every SQL operation has succeeded. If commit fails,
+        // remove only a key newly introduced by this import; never remove an existing alias.
+        if (acctDto.portableEcdsaKey != null) {
+          if (!qrFriendsCrypto.hasKey(expectedAlias) && qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias) == null) createdAlias = expectedAlias
+          check(qrFriendsCrypto.restorePortableKey(expectedAlias, acctDto.portableEcdsaKey, requireNotNull(acctDto.remotePublicKeyBase64)))
+        }
         true
-      } }
-      if (!restored) return@withContext BackupOperationOutcome.Failure("Backup rejeitado: conflito de conta, chave ou rotação pendente. Dados existentes preservados.")
+          }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          createdAlias?.let { qrFriendsCrypto.deleteKey(it) }
+          throw e
+        } catch (_: Exception) {
+          createdAlias?.let { qrFriendsCrypto.deleteKey(it) }
+          false
+        }
+      }
+      if (!restored) return@withContext BackupOperationOutcome.Failure("Backup rejeitado: conflito de dados, identidade, chave ou integridade. Dados existentes preservados.")
 
       activeAccountId.value = acctDto.accountId
       BackupOperationOutcome.Imported(
@@ -2740,14 +2792,14 @@ class LocalEcosystemRepository(
     database.achievementDao().deleteByAccount(accountId)
     database.storeInventoryDao().deleteByAccount(accountId)
     database.adRewardDao().deleteByAccount(accountId)
-    database.referralDao().deleteRelatedToAccount(accountId)
+    database.referralDao().deleteByOwner(accountId)
     database.referralEventDao().deleteByAccount(accountId)
     database.notificationDao().deleteByAccount(accountId)
   }
 
   private suspend fun buildBackupSnapshot(accountId: String): LocalBackupSnapshot {
     val acct = database.accountDao().getById(accountId) ?: error("Conta não encontrada")
-    val wal = database.walletDao().getWallet(accountId) ?: error("Carteira não encontrada")
+    val wal = verifiedWallet(accountId) ?: error("Carteira não encontrada ou integridade inválida")
     check(acct.pendingRotationKeyAlias.isNullOrBlank())
     return LocalBackupSnapshot(
       schemaVersion = 2,
@@ -2789,7 +2841,7 @@ class LocalEcosystemRepository(
       receipts = database.receiptDao().listByAccount(accountId).map {
         BackupReceiptDto(
           id = it.id,
-          accessKey = it.accessKey,
+          accessKey = requireNotNull(revealFiscalKey(it.accessKey, it.accessKeyHash)) { "Chave fiscal indisponível." },
           accessKeyHash = it.accessKeyHash,
           merchantName = it.merchantName,
           merchantCategory = it.merchantCategory,

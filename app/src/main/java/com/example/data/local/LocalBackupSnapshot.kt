@@ -157,3 +157,58 @@ data class BackupReferralEventDto(
   val rewardMicros: Long,
   val processedAtEpochMs: Long,
 )
+
+
+/** The encrypted envelope authenticates bytes, not economic consistency.
+ * Validate the local accounting evidence before any database or key-store change.
+ * This is not a server-side anti-fraud proof: a fully controlled client remains untrusted.
+ */
+internal fun LocalBackupSnapshot.hasConsistentEconomy(): Boolean = runCatching {
+  val balances = mapOf("QR_COIN" to wallet.qrCoinBalance, "USD_UNIT" to wallet.usdUnitMicros, "QR_XP" to wallet.qrXpBalance)
+  require(balances.values.all { it >= 0L } && wallet.pendingQrCoin == 0L)
+  require(wallet.ruleVersion.isNotBlank())
+  require(ledger.map { it.id }.toSet().size == ledger.size)
+  require(ledger.map { it.idempotencyKey }.toSet().size == ledger.size)
+  val totals = balances.keys.associateWith { java.math.BigInteger.ZERO }.toMutableMap()
+  for (entry in ledger) {
+    require(entry.id.isNotBlank() && entry.idempotencyKey.isNotBlank() && entry.amountRaw >= 0L && entry.balanceAfterRaw >= 0L)
+    val amount = java.math.BigInteger.valueOf(entry.amountRaw)
+    val signed = when (entry.directionName) {
+      "CREDIT" -> amount
+      "DEBIT" -> { require(entry.unitName != "QR_XP"); amount.negate() }
+      else -> error("Direção inválida.")
+    }
+    totals[entry.unitName] = requireNotNull(totals[entry.unitName]).add(signed)
+  }
+  require(balances.all { (unit, balance) -> totals[unit] == java.math.BigInteger.valueOf(balance) })
+  val entries = ledger.associateBy { it.idempotencyKey }
+  fun matches(key: String, unit: String, direction: String, amount: Long): Boolean =
+    entries[key]?.let { it.unitName == unit && it.directionName == direction && it.amountRaw == amount } == true
+  require(receipts.map { it.id }.toSet().size == receipts.size && receipts.map { it.accessKeyHash }.toSet().size == receipts.size)
+  for (receipt in receipts) {
+    require(receipt.purchaseAmountCents >= 0L && receipt.qrCoinAwarded >= 0L)
+    if (receipt.statusName == "VALIDATED") {
+      require(matches("scan-coin-${account.accountId}-${receipt.accessKeyHash}", "QR_COIN", "CREDIT", receipt.qrCoinAwarded))
+    }
+  }
+  require(conversions.map { it.idempotencyKey }.toSet().size == conversions.size)
+  for (conversion in conversions) {
+    require(conversion.qrCoinSpent > 0L && conversion.usdMicrosReceived >= 0L)
+    require(matches("${conversion.idempotencyKey}-debit", "QR_COIN", "DEBIT", conversion.qrCoinSpent))
+    require(matches("${conversion.idempotencyKey}-credit", "USD_UNIT", "CREDIT", conversion.usdMicrosReceived))
+  }
+  require(adRewards.map { it.adNetworkTxId }.toSet().size == adRewards.size)
+  for (reward in adRewards) {
+    require(reward.rewardXp > 0L && matches("ad-xp-${reward.adNetworkTxId}", "QR_XP", "CREDIT", reward.rewardXp))
+  }
+  require(referralEvents.map { it.eventId }.toSet().size == referralEvents.size)
+  require(referralEvents.all { event ->
+    event.rewardMicros >= 0L && event.eventType == "referral.created" &&
+      event.referrerId != event.refereeId && when (event.role) {
+        "referrer" -> event.referrerId == account.referralId
+        "referee" -> event.refereeId == account.referralId
+        else -> false
+      }
+  })
+  true
+}.getOrDefault(false)

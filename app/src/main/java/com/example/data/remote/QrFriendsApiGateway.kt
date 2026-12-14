@@ -503,7 +503,7 @@ class QrFriendsApiGateway(
       val data = root.optJSONObject("data")
         ?: return@withContext RemoteSyncOutcome.TransientError("INVALID_PAYLOAD", "Payload sem data.")
       val returnedId = data.optString("id", "").trim()
-      if (returnedId.isNotEmpty() && returnedId != cleanId) {
+      if (data.opt("id") != cleanId) {
         return@withContext RemoteSyncOutcome.AuthError(
           code = "USER_ID_MISMATCH",
           message = "Resposta de sincronização divergente da conta autenticada ($returnedId != $cleanId).",
@@ -671,7 +671,7 @@ class QrFriendsApiGateway(
       val data = root.optJSONObject("data")
       val serverTime = data?.optLong("server_time", 0L) ?: 0L
       updateClockOffsetIfPresent(serverTime)
-      val rotated = data?.opt("rotated") == true && data.opt("id") == cleanId
+      val rotated = data != null && data.opt("rotated") == true && data.opt("id") == cleanId
       return@withContext if (rotated) {
         RemoteKeyRotateOutcome.Rotated(
           userId = cleanId,
