@@ -1,11 +1,14 @@
 package com.example
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
@@ -34,6 +37,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -278,7 +283,24 @@ class StartupMigrationAndCrashAuditTest {
 
   @Test
   fun `main activity cold launch transitions splash to onboarding and auth gate without crash`() {
+    // The app now requires a validated connection. Configure the Robolectric network
+    // explicitly; a default shadow connection is not necessarily validated.
     composeTestRule.waitForIdle()
+    composeTestRule.runOnIdle {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+      val network = requireNotNull(manager.activeNetwork)
+      val caps = ShadowNetworkCapabilities.newInstance()
+      shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+      shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+      shadowOf(manager).setNetworkCapabilities(network, caps)
+      assertTrue(manager.getNetworkCapabilities(network)!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+    }
+    composeTestRule.waitForIdle()
+    // Older Robolectric versions do not dispatch capability callbacks automatically.
+    if (composeTestRule.onAllNodesWithTag("internet-required-screen").fetchSemanticsNodes().isNotEmpty()) {
+      composeTestRule.onNodeWithText("Tentar novamente").performClick()
+    }
     composeTestRule.mainClock.advanceTimeBy(1_700L)
     composeTestRule.waitUntil(timeoutMillis = 5_000L) {
       composeTestRule.onAllNodesWithTag("onboarding_skip_button").fetchSemanticsNodes().isNotEmpty() ||
