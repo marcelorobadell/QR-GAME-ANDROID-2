@@ -34,3 +34,6 @@ Mudança de CI aplicada; confirmar a execução e existência do artefato antes 
 ## Anotação 001 — 14/12/2026
 
 Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. [Artefato APK debug 16717331817](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682/artifacts/16717331817). Sem AAB release ou publicação nesta etapa.
+
+## Evidência atual
+[49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), commit e371f69b32ec6835585cae679867207099df88df, job 151811669035: assembleDebug, apksigner, upload, testDebugUnitTest e relatório success; logs BUILD SUCCESSFUL. Artefatos APK 16778928194 e relatório 16781081365 não expirados na consulta. Certificado SHA-256 8e086f76fe2ed3a39b27e57273a5e9f5ab53d4204dcfdf697a5d5093607744d2, chave descartável confirmada em log; não garante update. Contagem individual atual não extraída; 69/69 é histórico 49311619615. Não reexecutar apenas para recuperar números. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

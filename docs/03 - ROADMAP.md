@@ -14,3 +14,6 @@
 | **Google AdMob Modular** | UMP consent, 6 formatos, IDs de teste, cooldown/cota persistidos no Room, recompensa travada em `QR-XP` | **Arquitetura modular concluída**; vinculação de SDKs Maven & IDs de produção pendente |
 | **Legado Backend / Painel Web** | Artefatos prévios em `backend/` (Laravel/MySQL/VPS) | **Desacoplado (Legado em disco — não obrigatório no modelo Local-First)** |
 | **Fases Finais de Publicação** | Homologação visual em dispositivos, auditoria Google Play & textos jurídicos homologados | **Pendente** |
+
+## Candidato QA (14/12/2026)
+Endurecimento Android parcialmente implementado e CI verde. Não reiniciar correções 01.01–07/10 sem novo achado. Segurança final e publicação abertas. Exclusão integral 02.02 reprovada; depende de Worker seguro e integração. Não repetir teste físico antes disso. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

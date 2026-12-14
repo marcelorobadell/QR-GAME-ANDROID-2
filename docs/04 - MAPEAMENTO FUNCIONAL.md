@@ -34,3 +34,6 @@
 - **Suporte (`support`), Termos (`terms`) e Privacidade (`privacy`):** Conteúdo adaptado ao modelo Local-First; textos jurídicos definitivos seguem pendentes de homologação em `docs/14`.
 
 **Anotação 001:** ação de rotação transferida para Configurações → Segurança; nova interface aprovada pelo proprietário em 14/12/2026; CI aprovado. Após rotação gerar novo backup.
+
+## Candidato QA (14/12/2026)
+ScanScreen.kt: exemplos e valor fictício condicionados a BuildConfig.DEBUG; validação estrutural, não consulta SEFAZ nem prova autenticidade fiscal. SecurityScreen/ViewModel/repositório: exclusão somente local, solicitação remota por e-mail; exclusão integral automática inexistente. PrivacyNotice.kt descreve limites. AdMobCoordinator usa bridge staging, não SDK real. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

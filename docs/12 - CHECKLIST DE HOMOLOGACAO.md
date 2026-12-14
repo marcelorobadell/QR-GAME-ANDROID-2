@@ -8,8 +8,8 @@
 
 ## 2. Segurança Local, Auth Gate, Backup & QR Friends (`qr-game-api` v1.2.0)
 - [x] **Concluído:** Portão obrigatório `AppRouteGatePolicy` + `AuthGateScreen` protegendo todas as rotas autenticadas (inclusive deep links/recomposição).
-- [x] **Concluído:** Senha com `PBKDF2WithHmacSHA256` (`120.000` iterações + salt aleatório + `MessageDigest.isEqual`), `AndroidKeyStoreSecretKeyProvider` (`AES-256-GCM` + assinatura `HMAC-SHA256` da carteira verificada em `WalletScreen`/`ProfileScreen`/`SecurityScreen`).
-- [x] **Concluído:** Bloqueio contra força bruta (`5` tentativas / `60s`), bloqueio automático por inatividade (`0/1/5/15` min via ciclo de vida `ON_RESUME`/`ON_STOP`), biometria opcional (`BiometricPrompt` com fallback para senha) e exclusão definitiva LGPD em `SecurityScreen`.
+- [x] **Concluído:** Senha com `PBKDF2WithHmacSHA256` (`600.000` iterações para novos hashes/backups; legado `120.000`–`600.000` + salt aleatório + `MessageDigest.isEqual`), `AndroidKeyStoreSecretKeyProvider` (`AES-256-GCM` + assinatura `HMAC-SHA256` da carteira verificada em `WalletScreen`/`ProfileScreen`/`SecurityScreen`).
+- [x] **Concluído:** Bloqueio contra força bruta (`5` tentativas / `60s`), bloqueio automático por inatividade (`0/1/5/15` min via ciclo de vida `ON_RESUME`/`ON_STOP`), biometria opcional (`BiometricPrompt` com fallback para senha) ; biometria/inatividade exigem comprovação física específica. Exclusão local implementada (não equivale à exclusão integral LGPD).
 - [x] **Concluído no cenário homologado:** backup integral esquema 2, AES-256-GCM/PBKDF2, chave recuperável e eventos de indicação; exportação SAF, restauração e sincronização remota confirmadas pelo proprietário. Backup antigo sem chave mantém limitação `KEY_LOST`.
 - [x] **Concluído:** Integração definitiva **QR Friends** via `QrFriendsApiGateway` (`HttpsUrlConnectionTransport`) + `QrFriendsCrypto` (ECDSA P-256 com provedor portátil protegido por AES do Keystore, SEC1 65B -> 87c Base64URL, P1363 64B -> 86c Base64URL, `QRGAME-V1`, `Idempotency-Key` e retry para `TIMESTAMP_OUT_OF_WINDOW`):
   - ID numérica `^\d{4,8}$` preservando zeros à esquerda (`"00042"`).
@@ -22,7 +22,7 @@
 ## 3. Validação, Testes, CI e Homologação Física
 - [x] **Concluído:** Eliminação de dependência residual de `APP_KEY` do Laravel antigo (`.env.example` limpo e remoção do `secrets-gradle-plugin` do `app/`) e ausência de segredos (`GITHUB_TOKEN`, `SELFTEST_KEY`, etc.) no APK.
 - [x] **Concluído:** Correção de vetores de crash em inicialização e runtime e configuração de CI GitHub Actions (JDK 21, Android SDK 36, `chmod +x gradlew`, cache Robolectric `~/.m2`, timeouts HTTP).
-- [x] **Concluído:** Compilação Android (`compile_applet` e `:app:assembleDebug`) e **61/61 Testes** em `10` suítes JVM + Robolectric SDK 24–36 (`QrFriendsIntegrationTest` com os 24 casos de integração/regressão, `StartupMigrationAndCrashAuditTest` validando `v1 -> v2 -> v3 -> v4`, e demais suítes).
+- [x] **Concluído:** Compilação Android (`compile_applet` e `:app:assembleDebug`) e **61/61 Testes (histórico)** em `10` suítes JVM + Robolectric SDK 24–36 (`QrFriendsIntegrationTest` com os 24 casos de integração/regressão, `StartupMigrationAndCrashAuditTest` validando `v1 -> v2 -> v3 -> v4`, e demais suítes).
 - [x] **Roteiro físico QR Friends:** nove testes aprovados conforme [registro de homologação](18%20-%20HOMOLOGACAO%20FISICA%202026-12-13.md), incluindo reteste 09 após correção.
 - [x] **CI pós-consolidação:** [run 49158676776](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49158676776) aprovado; APK debug, verificação da assinatura, suíte JVM/Robolectric e artefatos publicados no Actions.
 - [x] **Anotação 001:** nova localização da rotação em Configurações → Segurança aprovada pelo proprietário em 14/12/2026; CI da alteração aprovado. [Execução](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682).
@@ -38,3 +38,6 @@ Resultados relatados pelo proprietário durante sessão física no APK corrigido
 - 01.05 APROVADO POR RELATO — navegação e estabilidade já verificadas pelo proprietário.
 - 01.06 APROVADO POR RELATO — backup restaurado com sucesso na versão corrigida, acesso à conta recuperado.
 4 aprovados (1 ressalva), 2 pendentes. Prosseguir etapa 02 sob solicitação do proprietário, sem homologar etapas incompletas. Consultar docs/11.
+
+## Estado vigente
+Consultar [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md) antes de solicitar reteste. CI atual https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873; histórico 69/69 no candidato 309ea84. Nove casos físicos QR Friends e anotação 001 preservados como histórico. Quatro resultados mínimos aprovados (uma ressalva), dois pendentes. 02.02 exclusão integral REPROVADA conforme docs/publicacao/EXCLUSAO-DE-CONTA.md; não reexecutar antes de correção Worker e integração Android. Não confundir numeração de segurança (docs/19) com checklist mínimo.

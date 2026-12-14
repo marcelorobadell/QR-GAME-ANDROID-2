@@ -36,3 +36,6 @@ Transferência da ação Rotacionar Chave de QR Friends para Configurações →
 ## 14/12/2026 — Auditoria de segurança (primeira rodada)
 
 Análise estática e conferência de CI registradas em [19 — Auditoria de Segurança](19%20-%20AUDITORIA%20DE%20SEGURANCA.md), achados SEC-001 a SEC-009 abertos. Esta etapa é documental; correções e testes de regressão específicos não iniciados.
+
+## Candidato QA (14/12/2026)
+Ledger, isolamento, HMAC, resposta auth, KDF/limites, backup Android e biometria em 085a849..c584e11; proteção fiscal, aviso e scanner debug em 203240d/50c931f/88bd9a3; exclusão local serializada e isolamento em 605b18b. CI https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873 aprovado. Não inferir homologação física integral. Exclusão remota inexistente; teste integral reprovado. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

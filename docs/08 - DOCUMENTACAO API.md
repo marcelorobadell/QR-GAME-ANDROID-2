@@ -30,3 +30,6 @@
 
 ## 2. Legado Backend Desacoplado (`backend/`)
 Os arquivos em `backend/` (controllers Laravel, rotas `/api/v1`, middlewares e templates Nginx) continuam preservados em disco por regra de preservação de artefatos, porém estão **desacoplados e inativos** frente ao aplicativo Android Local-First.
+
+## Cliente Android QA
+QrFriendsApiGateway.kt: redirects desativados (56); verifyAuth exige authenticated booleano true e ID exato (623); rotateKey exige rotated booleano true e ID exato (674). Não existe contrato homologado de exclusão remota. Worker v1.3.0 é candidato recebido em texto, não substituir contrato v1.2.0. Ver [auditoria](publicacao/AUDITORIA-WORKER-1.3.0.md) e [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

@@ -27,3 +27,6 @@ Os scripts SQL MySQL (`000001`–`000005`) existentes em `backend/` permanecem p
 ## Backup portátil (esquema 2, sem migração adicional do Room)
 
 O envelope mantém `formatVersion = 1`; o snapshot usa `schemaVersion = 2`, inclui `portableEcdsaKey` no DTO da conta e `referralEvents` com IDs, papéis e créditos processados. Restauração reconstitui eventos e ledger para manter idempotência. O material ECDSA é armazenado separadamente no cofre cifrado, não em coluna Room em texto claro. O cursor remoto não é exportado; a sincronização pode reprocessar eventos já conhecidos sem duplicar o crédito no cenário homologado.
+
+## Candidato QA
+accessKey permanece no esquema, mas LocalEcosystemRepository.protectFiscalKey/revealFiscalKey/protectLegacyFiscalKeys cifra chaves fiscais válidas em repouso e valida hash na leitura; não presume migração de instalações não observadas. QrCashDaos usa ABORT em coleções restauradas; importação valida consistência e colisões. deleteActiveAccountLocally serializa via syncMutex; teste de isolamento presente. Exclusão remota não implementada. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

@@ -35,4 +35,10 @@
 
 ## 6. Auditoria de segurança — 14/12/2026
 
-Primeira rodada registrada em [19 — Auditoria de Segurança](19%20-%20AUDITORIA%20DE%20SEGURANCA.md). SEC-001 a SEC-004 são prioritários antes da publicação; SEC-005 a SEC-009 também permanecem abertos. Correções, testes adversariais de integração, auditoria interna do Worker v1.2.0, análise de dependências e AAB release pendentes. Não confundir CI verde ou homologação funcional com encerramento de segurança.
+Primeira rodada registrada em [19 — Auditoria de Segurança](19%20-%20AUDITORIA%20DE%20SEGURANCA.md). Na QA, SEC-001–007 e ACH-01.10 têm correções implementadas e CI verde; reprovação da main preservada como histórico. SEC-008/009 parcialmente mitigados. Não recomendar reimplementação sem novo achado. Worker, validações específicas, dependências e AAB pendentes. Não confundir CI verde ou homologação funcional com encerramento de segurança.
+
+## Pendências vigentes QA
+- 02.02 exclusão integral reprovada; Worker candidato v1.3.0 com impedimentos e 0/20 testes declarados. Corrigir/homologar isoladamente mediante autorização, integrar Android, só então validar conta sintética.
+- 01.08/09 portabilidade/revogação e retenção; 01.11/12 Worker/replay/rate limit; 01.13 dependências/advisories/Lint/release; 01.14/16 cobertura/evidência residual; 01.17 não homologado.
+- Validação física pontual de biometria/inatividade, proteção/compatibilidade de backup, câmera/galeria/duplicidade e fluxo fiscal/loja. Não repetir instalação, navegação e restauração aprovadas por relato sem justificativa.
+- Política/canal, controlador, declarações Play, assinatura e AAB a comprovar; SDK Ads/UMP e leitura automática fiscal não implementados. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

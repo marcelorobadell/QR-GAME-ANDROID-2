@@ -1,5 +1,7 @@
 # 01 — Prompt de Continuação (Handover Técnico)
 
+> **Leitura obrigatória vigente (14/12/2026):** [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md). As seções cronológicas seguintes preservam o histórico; instruções antigas de aguardar correções já realizadas não são comandos vigentes.
+
 Este documento permite retomar o desenvolvimento exatamente do ponto atual sem perda de contexto.
 
 ## Estado Atual — homologação atualizada em 14/12/2026
@@ -79,3 +81,6 @@ Cinco arquivos fornecidos pelo proprietário. Revisão estática identificou imp
 
 ## 14/12/2026 — Teste físico 02.02: exclusão de conta
 Proprietário autorizou explicitamente excluir Conta01 de teste no aplicativo instalado, ciente de que a ação era local e podia perder a chave. Captura às 13:22 mostra retorno à criação de conta e mensagem de exclusão local. Consulta direta antes/depois ao registry.json (main do repositório de dados): SHA de conteúdo idêntico 4df9565f95fc28c25acca8a479c9d555b8348992, cadastro alvo presente, uma indicação realizada, zero recebidas, uma referência referred_by de terceiro. Não reproduzir ID ou chave pública na documentação. Resultado: exclusão local observada na interface; exclusão integral REPROVADA no aplicativo instalado. Não houve operação remota nem alteração no registro pela auditoria. Teste confirma limitação conhecida; não constitui teste do candidato Worker v1.3.0, ainda não implantado segundo relatório recebido. Próximo passo: corrigir/homologar Worker isolado e integrar endpoint ao Android; repetir teste com conta sintética nova após disponibilização autorizada. Conta antiga pode exigir tratamento operacional com titularidade confirmada se a chave foi perdida; não apagar registro manualmente sem autorização e verificação. Main e produção preservadas.
+
+## Governança permanente
+Antes de propor qualquer teste, consultar docs/20, 18, 19, 12, 11, 17 e evidências Actions. Preservar ID, versão, ambiente, data, resultado e evidência; distinguir implementação, teste e homologação. Não repetir por nova sessão, agente ou atualização documental. Justificar individualmente revalidação por impacto direto/indireto, dependências, ambiente ou obrigação formal. Recuperar evidências antes de recomendar repetição. Registrar toda atividade futura com motivo, arquivos, commit, testes/resultados/evidências, impactos e pendências; encerrar somente com documentação atualizada. Próximo ponto: exclusão integral 02.02 reprovada, não repetir na implementação atual; corrigir e validar Worker isolado e integração mediante autorização própria. Main preservada.
