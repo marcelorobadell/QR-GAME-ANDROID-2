@@ -63,6 +63,9 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   private val repository = container.ecosystemRepository
   private val adMobCoordinator = container.adMobCoordinator
   private val connectivityObserver = container.connectivityObserver
+  val isOnline: StateFlow<Boolean> = connectivityObserver.isOnline
+
+  fun retryInternetConnection() { connectivityObserver.refresh() }
 
   private var cooldownTickerJob: Job? = null
 
@@ -190,11 +193,12 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun onAppForegrounded() {
+    val online = connectivityObserver.refresh()
     launchSafe {
       val locked = localAuthStore.checkAndApplyAutoLock()
       if (locked) {
         _feedbackMessage.value = "Sessão bloqueada automaticamente por inatividade."
-      } else if (localAuthStore.currentSession().isReadyAndUnlocked) {
+      } else if (online && localAuthStore.currentSession().isReadyAndUnlocked) {
         triggerBackgroundReferralSync(force = false)
       }
     }
@@ -330,8 +334,10 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     desiredReferralId: String?,
     referredById: String?,
   ) {
+    if (_isBusy.value) return
+    if (!connectivityObserver.refresh()) { _feedbackMessage.value = "Você está sem internet. Verifique sua conexão."; return }
+    _isBusy.value = true
     launchSafe {
-      _isBusy.value = true
       val outcome = repository.registerAccount(
         rawUsername = username,
         rawDisplayName = displayName,
@@ -349,6 +355,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
           _feedbackMessage.value = outcome.message
         }
         is AuthActionOutcome.Failure -> {
+          // Um rascunho persistido pode precisar ser retomado pela tela de login.
+          _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
           _feedbackMessage.value = outcome.reason
         }
       }
@@ -356,6 +364,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun loginLocalAccount(username: String, password: String) {
+    if (_isBusy.value) return
+    if (!connectivityObserver.refresh()) { _feedbackMessage.value = "Você está sem internet. Verifique sua conexão."; return }
     launchSafe {
       val session = localAuthStore.currentSession()
       val remainingLock = session.remainingLockoutSeconds()
@@ -374,6 +384,10 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
           triggerBackgroundReferralSync(force = true)
         }
         is AuthActionOutcome.Failure -> {
+          if (!outcome.countAsInvalidCredentials) {
+            _feedbackMessage.value = outcome.reason
+            return@launchSafe
+          }
           val afterFail = localAuthStore.recordFailedAttempt()
           val lockSec = afterFail.remainingLockoutSeconds()
           _feedbackMessage.value = if (lockSec > 0L) {

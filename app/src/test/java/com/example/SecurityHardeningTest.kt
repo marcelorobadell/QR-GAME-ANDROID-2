@@ -92,7 +92,7 @@ class SecurityHardeningTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
     val v = vault()
-    val repo = LocalEcosystemRepository(db, v, moshi = moshi)
+    val repo = LocalEcosystemRepository(db, v, moshi = moshi, requireConfirmedRegistration = false)
     val password = "SecureBackup#123"
     val adapter = moshi.adapter(LocalBackupSnapshot::class.java)
     fun fiscalKey(suffix: String): String {
@@ -130,7 +130,7 @@ class SecurityHardeningTest {
     val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
     val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
     // The repository's default transport is disconnected: no request to production.
-    val repo = LocalEcosystemRepository(db, vault(), qrFriendsCrypto = crypto, moshi = moshi)
+    val repo = LocalEcosystemRepository(db, vault(), qrFriendsCrypto = crypto, moshi = moshi, requireConfirmedRegistration = false)
     try {
       val a = repo.registerAccount("delete.a", "Alpha", "SecurePass#123", "0181") as AuthActionOutcome.Success
       val b = repo.registerAccount("keep.b", "Beta", "SecurePass#123", "0182") as AuthActionOutcome.Success

@@ -158,6 +158,7 @@ class StartupMigrationAndCrashAuditTest {
         database = db1,
         cryptoVault = vault,
         moshi = moshi,
+        requireConfirmedRegistration = false, // Isolated legacy database fixture, not app access policy.
       )
 
       runBlocking {

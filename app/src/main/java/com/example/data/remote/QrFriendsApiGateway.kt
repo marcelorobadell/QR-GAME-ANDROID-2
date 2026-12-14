@@ -261,7 +261,7 @@ class QrFriendsApiGateway(
       val root = runCatching { JSONObject(resp.bodyText) }.getOrNull()
         ?: return@withContext ReferralIdAvailability.NetworkError("Resposta inválida ao consultar ID $normalized.")
 
-      if (!root.optBoolean("ok", false) || resp.statusCode !in 200..299) {
+      if (root.opt("ok") != true || resp.statusCode !in 200..299) {
         val err = parseError(resp.bodyText)
         return@withContext when (err.code) {
           "INVALID_ID_FORMAT", "INVALID_ID_TYPE" -> ReferralIdAvailability.InvalidFormat(err.message ?: "Formato de ID inválido.")
@@ -272,9 +272,13 @@ class QrFriendsApiGateway(
 
       val data = root.optJSONObject("data")
         ?: return@withContext ReferralIdAvailability.NetworkError("Payload incompleto de disponibilidade.")
+      if (data.opt("id") != normalized || data.opt("valid_format") !is Boolean ||
+        data.opt("available") !is Boolean || data.opt("registered") !is Boolean) {
+        return@withContext ReferralIdAvailability.NetworkError("Confirmação de disponibilidade incompleta ou de outra ID.")
+      }
       val serverTime = data.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
-      val validFormat = data.optBoolean("valid_format", true)
+      val validFormat = data.optBoolean("valid_format", false)
       val available = data.optBoolean("available", false)
       val registered = data.optBoolean("registered", false)
       val reason = data.optString("reason", "")
@@ -363,8 +367,11 @@ class QrFriendsApiGateway(
     val referrerObj = data.optJSONObject("referrer")
 
     if (valid && referrerExists) {
+      if (root.opt("ok") != true || data.opt("valid") != true || data.opt("referrer_exists") != true || referrerObj?.opt("id") != cleanReferrer) {
+        return@withContext ReferralValidationOutcome.NetworkError("Confirmação do indicador incompleta ou divergente.")
+      }
       ReferralValidationOutcome.Valid(
-        referrerId = referrerObj?.optString("id", cleanReferrer) ?: cleanReferrer,
+        referrerId = cleanReferrer,
         referrerCreatedAt = referrerObj?.optString("created_at")?.takeIf { it.isNotBlank() },
       )
     } else {
@@ -427,10 +434,15 @@ class QrFriendsApiGateway(
         message = "Resposta inesperada ao registrar ID (${resp.statusCode}).",
       )
 
-    if (root.optBoolean("ok", false) && resp.statusCode in 200..299) {
+    if (root.opt("ok") == true && resp.statusCode in 200..299) {
       val data = root.optJSONObject("data")
         ?: return@withContext RemoteRegisterOutcome.TransientError("INVALID_PAYLOAD", "Resposta sem objeto data.")
       val userObj = data.optJSONObject("user")
+      if (userObj == null || userObj.opt("id") != cleanId ||
+        (userObj.has("public_key") && userObj.opt("public_key") != pubKeyB64) ||
+        userObj.optString("created_at", "").isBlank()) {
+        return@withContext RemoteRegisterOutcome.TransientError("INVALID_PAYLOAD", "O servidor não confirmou explicitamente o cadastro da ID e identidade solicitadas.")
+      }
       val refObj = data.optJSONObject("referral")
       val serverTime = data.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
@@ -449,8 +461,8 @@ class QrFriendsApiGateway(
       }
 
       return@withContext RemoteRegisterOutcome.Confirmed(
-        userId = userObj?.optString("id", cleanId) ?: cleanId,
-        createdAt = userObj?.optString("created_at").orEmpty(),
+        userId = cleanId,
+        createdAt = userObj.optString("created_at"),
         referredBy = userObj?.optString("referred_by")?.takeIf { it.isNotBlank() && it != "null" },
         referralEvent = referralEvent,
         commitSha = data.optString("commit")?.takeIf { it.isNotBlank() },

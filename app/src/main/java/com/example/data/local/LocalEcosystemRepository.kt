@@ -85,7 +85,7 @@ sealed class ReferralLinkOutcome {
 
 sealed class AuthActionOutcome {
   data class Success(val accountId: String, val referralId: String, val message: String) : AuthActionOutcome()
-  data class Failure(val reason: String) : AuthActionOutcome()
+  data class Failure(val reason: String, val countAsInvalidCredentials: Boolean = true) : AuthActionOutcome()
 }
 
 sealed class StorePurchaseOutcome {
@@ -182,6 +182,8 @@ class LocalEcosystemRepository(
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
   private val allowBackupTransfer: Boolean = true,
+  // Legacy isolated repository fixtures may opt out; all actual app containers use the strict default.
+  private val requireConfirmedRegistration: Boolean = true,
 ) {
   private val activeAccountId = MutableStateFlow<String?>(null)
   private val _lastXpEvent = MutableStateFlow<QrXpMicrointeractionEvent?>(null)
@@ -463,7 +465,7 @@ class LocalEcosystemRepository(
     if (database.accountDao().getByReferralId(clean) != null) {
       return@withContext ReferralIdAvailability.Occupied(
         id = clean,
-        reason = "Esta ID numérica ($clean) já está ocupada neste dispositivo.",
+        reason = "Esta ID numérica ($clean) está indisponível. Escolha outra ID numérica.",
         serverTimeSeconds = null,
       )
     }
@@ -545,19 +547,29 @@ class LocalEcosystemRepository(
       return@withContext AuthActionOutcome.Failure("Este nome de usuário já está em uso neste dispositivo.")
     }
     if (database.accountDao().getByReferralId(chosenReferralId) != null) {
-      return@withContext AuthActionOutcome.Failure("Esta ID numérica ($chosenReferralId) já está ocupada neste dispositivo.")
+      return@withContext AuthActionOutcome.Failure("Esta ID numérica ($chosenReferralId) está indisponível. Escolha outra ID numérica.")
     }
 
-    // Pré-validação não mutante online quando disponível (não impede cadastro offline)
+    // A consulta é apenas pré-validação. A reserva definitiva é a escrita atômica do backend.
     when (val availability = referralGateway.checkIdAvailability(chosenReferralId)) {
       is ReferralIdAvailability.Occupied -> return@withContext AuthActionOutcome.Failure(availability.reason)
       is ReferralIdAvailability.InvalidFormat -> return@withContext AuthActionOutcome.Failure(availability.reason)
-      else -> Unit
+      is ReferralIdAvailability.NetworkError -> if (requireConfirmedRegistration) {
+        return@withContext AuthActionOutcome.Failure("Não foi possível confirmar a disponibilidade global da ID. ${availability.reason}")
+      }
+      is ReferralIdAvailability.Available -> if (requireConfirmedRegistration && availability.id != chosenReferralId) {
+        return@withContext AuthActionOutcome.Failure("A confirmação de disponibilidade pertence a outra ID.")
+      }
     }
     if (normalizedReferrerId != null) {
       when (val refCheck = referralGateway.validateReferral(chosenReferralId, normalizedReferrerId)) {
         is ReferralValidationOutcome.Rejected -> return@withContext AuthActionOutcome.Failure(refCheck.reason)
-        else -> Unit
+        is ReferralValidationOutcome.NetworkError -> if (requireConfirmedRegistration) {
+          return@withContext AuthActionOutcome.Failure("Não foi possível validar o indicador. ${refCheck.reason}")
+        }
+        is ReferralValidationOutcome.Valid -> if (requireConfirmedRegistration && refCheck.referrerId != normalizedReferrerId) {
+          return@withContext AuthActionOutcome.Failure("A confirmação pertence a outro indicador.")
+        }
       }
     }
 
@@ -569,6 +581,9 @@ class LocalEcosystemRepository(
 
     val keyAlias = qrFriendsCrypto.defaultAlias(accountId)
     val pubKeyB64 = runCatching { qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(keyAlias) }.getOrNull()
+    if (requireConfirmedRegistration && pubKeyB64 == null) {
+      return@withContext AuthActionOutcome.Failure("Não foi possível preparar a chave de segurança. O cadastro não foi iniciado.")
+    }
     val idempotencyKey = "reg-$accountId"
 
     val createdOutcome = database.withTransaction {
@@ -635,8 +650,23 @@ class LocalEcosystemRepository(
       )
     }
 
-    activeAccountId.value = accountId
+    // Persistir antes de enviar permite repetir os mesmos bytes/chave/idempotência após resposta perdida.
+    // Uma conta provisória não recebe sessão autenticada nem acesso à economia normal.
+    if (!requireConfirmedRegistration) activeAccountId.value = accountId
     val regSyncResult = attemptRemoteRegistrationAndSync(accountId)
+    val registered = database.accountDao().getById(accountId)?.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name
+    if (requireConfirmedRegistration && !registered) {
+      val detail = when (regSyncResult) {
+        is RemoteSyncTriggerOutcome.Synced -> regSyncResult.message
+        is RemoteSyncTriggerOutcome.Pending -> regSyncResult.message
+        is RemoteSyncTriggerOutcome.Failed -> regSyncResult.message
+      }
+      return@withContext AuthActionOutcome.Failure("Cadastro ainda não confirmado. Seus dados provisórios e sua chave foram preservados. Entre com o mesmo usuário e senha para retomar. $detail", countAsInvalidCredentials = false)
+    }
+    activeAccountId.value = accountId
+    if (requireConfirmedRegistration) {
+      return@withContext createdOutcome.copy(message = "Conta criada e ID $chosenReferralId confirmada no registro global do QR Friends.")
+    }
     val finalMsg = when (regSyncResult) {
       is RemoteSyncTriggerOutcome.Synced ->
         "Conta criada e ID $chosenReferralId registrada no QR Friends!"
@@ -667,6 +697,20 @@ class LocalEcosystemRepository(
         return@withContext AuthActionOutcome.Failure("Usuário ou senha inválidos.")
       }
       upgradePasswordHashIfNeeded(account, password)
+      if (requireConfirmedRegistration && account.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING.name) {
+        val result = attemptRemoteRegistrationAndSync(account.accountId)
+        if (database.accountDao().getById(account.accountId)?.remoteRegistrationStatus != RemoteRegistrationStatus.REGISTERED.name) {
+          val detail = when (result) {
+            is RemoteSyncTriggerOutcome.Synced -> result.message
+            is RemoteSyncTriggerOutcome.Pending -> result.message
+            is RemoteSyncTriggerOutcome.Failed -> result.message
+          }
+          return@withContext AuthActionOutcome.Failure("Senha verificada, mas o cadastro remoto ainda não foi confirmado. $detail", countAsInvalidCredentials = false)
+        }
+      }
+      if (requireConfirmedRegistration && account.remoteRegistrationStatus == RemoteRegistrationStatus.CONFLICT_LEGACY.name) {
+        return@withContext AuthActionOutcome.Failure("Esta ID está indisponível no registro global. Seus dados foram preservados; procure o suporte para recuperar o acesso.", countAsInvalidCredentials = false)
+      }
       activeAccountId.value = account.accountId
       AuthActionOutcome.Success(
         accountId = account.accountId,
@@ -1863,6 +1907,10 @@ class LocalEcosystemRepository(
 
         when (regRes) {
           is RemoteRegisterOutcome.Confirmed -> {
+            if (regRes.userId != account.referralId) {
+              _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+              return@withLock RemoteSyncTriggerOutcome.Pending("Confirmação de registro para outra ID recusada.")
+            }
             val nowMs = nowEpochMsProvider()
             database.withTransaction {
               val latest = database.accountDao().getById(accountId) ?: return@withTransaction
@@ -1889,7 +1937,7 @@ class LocalEcosystemRepository(
 
           is RemoteRegisterOutcome.ConflictAlreadyRegistered -> {
             val verify = referralGateway.verifyAuth(account.referralId, keyAlias)
-            if (verify is RemoteAuthVerifyOutcome.Verified) {
+            if (verify is RemoteAuthVerifyOutcome.Verified && verify.userId == account.referralId) {
               database.withTransaction {
                 val latest = database.accountDao().getById(accountId) ?: return@withTransaction
                 database.accountDao().update(
@@ -1904,8 +1952,12 @@ class LocalEcosystemRepository(
                 )
               }
               account = database.accountDao().getById(accountId) ?: account
+            } else if (verify is RemoteAuthVerifyOutcome.TransientError || verify is RemoteAuthVerifyOutcome.Verified) {
+              // Sem confirmação de titularidade não transformar falha transitória em conflito definitivo.
+              _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+              return@withLock RemoteSyncTriggerOutcome.Pending("Não foi possível confirmar a titularidade da ID. A chave e a tentativa original foram preservadas.")
             } else {
-              val conflictMsg = "A ID ${account.referralId} já pertence a outro aparelho no QR Friends. Seus dados locais foram preservados."
+              val conflictMsg = "A ID ${account.referralId} já está registrada no QR Friends e não pertence a esta chave. Seus dados locais foram preservados."
               database.withTransaction {
                 val latest = database.accountDao().getById(accountId) ?: return@withTransaction
                 database.accountDao().update(
