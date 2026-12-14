@@ -1293,8 +1293,10 @@ class LocalEcosystemRepository(
     adNetworkTxId: String,
     format: AdFormat,
     rewardXp: Long,
+    expectedAccountId: String? = null,
   ): Boolean = withContext(Dispatchers.IO) {
-    val accountId = activeAccountId.value ?: return@withContext false
+    // An SDK callback belongs to the account which explicitly started the ad, never a later session.
+    val accountId = expectedAccountId ?: activeAccountId.value ?: return@withContext false
     val safeGain = rewardXp.coerceAtLeast(1L)
     val nowMs = nowEpochMsProvider()
     val todayKey = currentDayKey(nowMs)
@@ -1362,7 +1364,7 @@ class LocalEcosystemRepository(
       true
     }
 
-    if (recorded) {
+    if (recorded && activeAccountId.value == accountId) {
       _lastXpEvent.value = QrXpMicrointeractionEvent(
         id = UUID.randomUUID().toString(),
         deltaXp = safeGain,

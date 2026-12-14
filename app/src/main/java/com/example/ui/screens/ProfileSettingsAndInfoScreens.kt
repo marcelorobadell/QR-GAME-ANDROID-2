@@ -688,6 +688,8 @@ fun SettingsScreen(
   onNavigate: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
+  adsPrivacyAvailable: Boolean = false,
+  onAdsPrivacy: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
   LazyColumn(
@@ -791,6 +793,9 @@ fun SettingsScreen(
         SecondaryMenuRow("Suporte", Icons.AutoMirrored.Filled.HelpOutline, "settings_support_link") { onNavigate("support") }
         SecondaryMenuRow("Termos de Utilização", Icons.Filled.Description, "settings_terms_link") { onNavigate("terms") }
         SecondaryMenuRow("Política de Privacidade", Icons.Filled.PrivacyTip, "settings_privacy_link") { onNavigate("privacy") }
+        if (adsPrivacyAvailable) {
+          SecondaryMenuRow("Privacidade dos anúncios", Icons.Filled.PrivacyTip, "settings_ad_privacy_link", onAdsPrivacy)
+        }
       }
     }
   }

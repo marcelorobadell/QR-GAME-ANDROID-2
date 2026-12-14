@@ -37,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
+import com.example.domain.ads.findAdActivity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -117,6 +119,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
   val isSyncingReferrals by viewModel.isSyncingReferrals.collectAsStateWithLifecycle()
   val haptics = LocalHapticFeedback.current
   val lifecycleOwner = LocalLifecycleOwner.current
+  val adActivity = LocalContext.current.findAdActivity()
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -132,6 +135,20 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // Request UMP once per app session, with a resumed Activity and working connection.
+  DisposableEffect(lifecycleOwner, adActivity, isOnline, isStartupHydrated) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME && isOnline && isStartupHydrated) {
+        adActivity?.let(viewModel::prepareAds)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    if (isOnline && isStartupHydrated && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+      adActivity?.let(viewModel::prepareAds)
+    }
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
@@ -375,8 +392,12 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     adMobState = adMobState,
                     reducedMotion = preferences.reducedMotion,
                     onNavigate = ::navigateSingleTop,
-                    onGrantUmpConsent = viewModel::grantUmpConsent,
-                    onSimulateRewardedAd = viewModel::triggerRewardedAd,
+                    onGrantUmpConsent = { adActivity?.let(viewModel::reviewAdsPrivacy) },
+                    onSimulateRewardedAd = {
+                      adActivity?.let { activity ->
+                        viewModel.triggerRewardedAd(activity) { navController.currentDestination?.route == "rewards" }
+                      }
+                    },
                     contentPadding = innerPadding,
                   )
                 }
@@ -491,6 +512,8 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     onSetSound = viewModel::setSoundEffectsEnabled,
                     onSetAutoLockMinutes = viewModel::setAutoLockMinutes,
                     onSetBiometricEnabled = viewModel::setBiometricEnabled,
+                    adsPrivacyAvailable = BuildConfig.ADMOB_ENABLED,
+                    onAdsPrivacy = { adActivity?.let(viewModel::reviewAdsPrivacy) },
                     onNavigate = ::navigateSingleTop,
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,

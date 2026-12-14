@@ -55,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.components.MvpAdBanner
 import com.example.data.local.LocalEcosystemState
 import com.example.domain.ads.AdFormat
 import com.example.domain.ads.AdMobModuleState
@@ -79,16 +80,17 @@ fun RewardsScreen(
   val rewardedConfig = adMobState.configs[AdFormat.REWARDED]
   val bannerConfig = adMobState.configs[AdFormat.BANNER]
 
-  Box(
+  Column(
     modifier = Modifier
       .fillMaxSize()
       .padding(contentPadding),
+    horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     LazyColumn(
       modifier = Modifier
-        .fillMaxSize()
-        .widthIn(max = 760.dp)
-        .align(Alignment.TopCenter),
+        .weight(1f)
+        .fillMaxWidth()
+        .widthIn(max = 760.dp),
       contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
       verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -145,7 +147,7 @@ fun RewardsScreen(
       }
 
       // UMP Privacy Consent Gate (Phase 10 AdMob compliance)
-      if (!adMobState.canLoadAds) {
+      if (rewardedConfig?.enabled == true && (!adMobState.canLoadAds || adMobState.privacyOptionsRequired)) {
         item {
           GlassVaultSurface(
             accentColor = colors.goldPrimary,
@@ -162,7 +164,7 @@ fun RewardsScreen(
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-              text = "Antes de carregar formatos de anúncio, confirme suas preferências de privacidade conforme políticas Google AdMob / UMP.",
+              text = "Gerencie suas preferências de publicidade na plataforma de privacidade do Google. A escolha não impede o uso das outras funções.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
@@ -174,14 +176,14 @@ fun RewardsScreen(
                 .testTag("rewards_ump_confirm_btn"),
               colors = ButtonDefaults.buttonColors(containerColor = colors.goldPrimary, contentColor = Color(0xFF080A14)),
             ) {
-              Text("Confirmar Consentimento UMP", fontWeight = FontWeight.Bold)
+              Text("Opções de privacidade dos anúncios", fontWeight = FontWeight.Bold)
             }
           }
         }
       }
 
-      // AdMob Compliant Rewarded Module (QR-XP ONLY)
-      item {
+      // Voluntary rewarded format (QR-XP ONLY).
+      if (rewardedConfig?.enabled == true) item {
         GlassVaultSurface(accentColor = colors.cyberPurple) {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -204,7 +206,7 @@ fun RewardsScreen(
           }
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Oferta disponível: assista ao vídeo e receba +${rewardedConfig?.rewardAmount ?: 80L} QR-XP",
+            text = "Assista a um anúncio e, se concluir a recompensa, receba +${rewardedConfig?.rewardAmount ?: 80L} QR-XP",
             style = MaterialTheme.typography.titleMedium,
             color = colors.textPrimary,
           )
@@ -217,12 +219,16 @@ fun RewardsScreen(
           Spacer(modifier = Modifier.height(12.dp))
           val cooldownSec = adMobState.rewardedCooldownRemainingSec
           val buttonLabel = when {
-            !adMobState.canLoadAds -> "Confirme o Consentimento UMP acima"
-            cooldownSec > 0L -> "Cooldown ativo • aguarde ${cooldownSec}s"
-            else -> "Assistir Vídeo Recompensado (+${rewardedConfig?.rewardAmount ?: 80L} QR-XP)"
+            !adMobState.canLoadAds -> "Publicidade indisponível no momento"
+            adMobState.isFullscreenAdActive -> "Anúncio em andamento"
+            adMobState.todayRewardedCount >= adMobState.rewardedDailyCap -> "Limite diário atingido"
+            cooldownSec > 0L -> "Próximo anúncio em ${cooldownSec}s"
+            else -> "Assistir anúncio (+${rewardedConfig?.rewardAmount ?: 80L} QR-XP)"
           }
           Button(
             onClick = onSimulateRewardedAd,
+            enabled = adMobState.canLoadAds && !adMobState.isFullscreenAdActive &&
+              cooldownSec == 0L && adMobState.todayRewardedCount < adMobState.rewardedDailyCap,
             modifier = Modifier
               .fillMaxWidth()
               .testTag("rewards_simulate_ad_btn"),
@@ -265,38 +271,10 @@ fun RewardsScreen(
         }
       }
 
-      // Sponsored Native Ad Card + Modular Banner Slot Indicator
-      item {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(colors.deepSurface.copy(alpha = 0.55f))
-            .border(1.dp, colors.glassBorder, RoundedCornerShape(20.dp))
-            .padding(14.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Surface(shape = RoundedCornerShape(6.dp), color = colors.goldPrimary.copy(alpha = 0.2f)) {
-                Text("Publicidade", style = MaterialTheme.typography.labelSmall, color = colors.goldPrimary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-              }
-              Text(
-                text = if (adMobState.canLoadAds && bannerConfig?.enabled == true) "Slot Teste Ativo" else "Aguardando UMP",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-              )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text("Espaço patrocinado integrado para ofertas e campanhas de parceiros.", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-          }
-        }
-      }
+    }
+    // Separate fixed banner from scrolling content and the navigation bar.
+    if (adMobState.canLoadAds && bannerConfig?.enabled == true && !adMobState.isFullscreenAdActive) {
+      MvpAdBanner(bannerConfig.adUnitId)
     }
   }
 }

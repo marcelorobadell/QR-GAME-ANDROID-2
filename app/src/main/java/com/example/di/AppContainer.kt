@@ -16,6 +16,8 @@ import com.example.data.security.PortableEcdsaKeyProvider
 import com.example.data.security.LocalCryptoVault
 import com.example.data.security.QrFriendsCrypto
 import com.example.domain.ads.AdMobCoordinator
+import com.example.domain.ads.AdEnvironment
+import com.example.domain.ads.RealAdMobRuntime
 import com.example.domain.fiscal.ExternalFiscalLookupGateway
 import com.example.domain.fiscal.LocalOnlyFiscalLookupGateway
 import com.example.domain.referrals.ReferralRegistryGateway
@@ -88,6 +90,14 @@ class AppContainer(context: Context) {
   }
 
   val adMobCoordinator: AdMobCoordinator by lazy {
-    AdMobCoordinator()
+    AdMobCoordinator().apply {
+      configureMvp(
+        if (BuildConfig.DEBUG) AdEnvironment.TEST_DEVELOPMENT else AdEnvironment.PRODUCTION,
+        if (BuildConfig.ADMOB_ENABLED) BuildConfig.ADMOB_BANNER_ID else "",
+        if (BuildConfig.ADMOB_ENABLED) BuildConfig.ADMOB_REWARDED_ID else "",
+      )
+    }
   }
+
+  val adMobRuntime: RealAdMobRuntime by lazy { RealAdMobRuntime(appContext) }
 }
