@@ -71,3 +71,6 @@ A etapa 03 autorizada produziu código candidato com alterações rastreáveis n
 
 ## 14/12/2026 — Evidência simulada v1.3.1
 [Relatório da etapa 04](../../cloudflare-worker/tests/RESULTADO-ETAPA-04.md): 39 aprovações simuladas, uma reprovação X20 e um não executado T15; run 49357989566. X20 confirma revogação mas falha em reconciliação de backup pré-rotação (409 IDENTITY_CHANGED). Não remover verificação de identidade sem prova de geração; preservar X04. T15 política pendente; integração, staging, configuração, privacidade e atendimento não homologados. A auditoria original v1.3.0 permanece histórica; nenhuma correção adicional nesta etapa.
+
+## 14/12/2026 — Complemento v1.3.2
+[Regressão X20/T15](../../cloudflare-worker/tests/RESULTADO-REGRESSAO-V1.3.2.md), run 49359114795: 37/37 selecionados aprovados, 12 casos preservados por escopo. X20 reconcilia antecessor comprovado, X04 e X23–X29 preservam recusa de identidade divergente/adulterada. T15 definido pelo proprietário: 409, não reutilizar ID excluído. Candidato v1.3.2 atende portão simulado, não homologação Cloudflare/Android. Limites de provas históricas e retenção permanecem no contrato. Auditoria original e reprovação X20 anterior preservadas.
