@@ -23,3 +23,7 @@ Gerenciado via Room/KSP com **migrações explícitas não destrutivas (`MIGRATI
 
 ## 3. Schema Legado (`backend/database/migrations/` — Desacoplado)
 Os scripts SQL MySQL (`000001`–`000005`) existentes em `backend/` permanecem preservados em disco apenas como artefatos históricos da arquitetura cliente-servidor anterior, **sem qualquer vínculo ou obrigatoriedade no aplicativo Local-First**.
+
+## Backup portátil (esquema 2, sem migração adicional do Room)
+
+O envelope mantém `formatVersion = 1`; o snapshot usa `schemaVersion = 2`, inclui `portableEcdsaKey` no DTO da conta e `referralEvents` com IDs, papéis e créditos processados. Restauração reconstitui eventos e ledger para manter idempotência. O material ECDSA é armazenado separadamente no cofre cifrado, não em coluna Room em texto claro. O cursor remoto não é exportado; a sincronização pode reprocessar eventos já conhecidos sem duplicar o crédito no cenário homologado.

@@ -1,6 +1,6 @@
-# 14 — Pendências Conhecidas (`0.9.3-qr-friends`)
+# 14 — Pendências Conhecidas (atualizado 13/12/2026)
 
-## 1. QR Friends (`qr-game-api` v1.2.0) — Itens Resolvidos, Limitações Conhecidas & Homologação Física Pendente
+## 1. QR Friends (`qr-game-api` v1.2.0) — Itens Resolvidos e Limitações Conhecidas
 - **Implementado e Encerrado no Código (`0.9.3-qr-friends`):**
   - Regras econômicas definitivas aprovadas e aplicadas: **`5 U$-D` (`5_000_000L` micros) para o indicador (`referrer`) e `5 U$-D` (`5_000_000L` micros) para o indicado (`referee`)** diretamente no evento remoto confirmado `referral.created`, sem exigência de 1ª NFC-e, centralizados em `EconomyRulesConfig`, com proteção contra duplicidade de legados e complemento idempotente de eventos `referee` previamente sincronizados com `0 U$-D`.
   - Integração completa com `https://qr-game-api.dietasmilenares.workers.dev` via `QrFriendsApiGateway` + `QrFriendsCrypto` (ECDSA P-256 SEC1 87 chars + IEEE P1363 64 bytes + assinatura canônica `QRGAME-V1`).
@@ -8,8 +8,9 @@
   - Validação estrita do healthcheck diretamente na raiz do JSON (`status`, `api_version`, `schema_version`, `github.reachable`, `storage.durable_object`, `registry.path`), validação estrita de integridade/titularidade dos eventos `referral.created` em `@Transaction` atômica e bloqueio de marcação falsa de `SYNCED` na paginação.
 - **Limitação Conhecida da API de Paginação (`since`-only):**
   - O contrato atual de `POST /v1/referrals/sync` na `qr-game-api` v1.2.0 aceita apenas `since` (timestamp) e `limit`, sem cursor composto opaco `(created_at, event_id)`. Caso uma conta receba mais de `limit` eventos (`100`) exatamente no mesmo instante (`cursor == since` com `has_more = true`), a API não avança apenas com `since`. O aplicativo protege a conta interrompendo o loop com status `ERROR` explícito (`cursor não avançou`), nunca marca `SYNCED` e preserva os eventos já processados de forma idempotente; a resolução definitiva para empates massivos superiores a uma página completa dependeria de evolução futura do backend caso seja necessária.
-- **Limitação / Homologação Física Entre Dois Aparelhos (Pendente):**
-  - Este ambiente de build não possui emulador nem `adb`, e testes automatizados não enviam registros falsos para produção. Restam validar manualmente em **dois dispositivos Android físicos** conectados à internet os fluxos reais com `qr-game-api`: consulta `/v1/users/check`, cadastro de A e B com `referred_by`, sincronização de A e B (`+5 U$-D` para ambos), re-sync sem duplicação, cadastro offline + reconexão e rotação de chave ECDSA.
+- **Homologação do roteiro QR Friends:** 9/9 aprovados conforme relato do proprietário em 13/12/2026, incluindo correção e reteste do backup integral. CI main aprovado. Ver [registro](18%20-%20HOMOLOGACAO%20FISICA%202026-12-13.md).
+- **Anotação 001 pendente:** mover Rotacionar Chave para Configurações → Segurança, preservar operação e feedback. Anotação 002 (backup integral) concluída no cenário homologado.
+- **Segurança pré-release:** backup e senha permitem cópia da identidade, sem exclusividade por dispositivo; revisar recuperação/revogação, backups obsoletos, atomicidade, restauração e privacidade. Chaves antigas perdidas continuam irrecuperáveis.
 
 ## 2. Dependências Externas Opcionais / Maven Online
 - **Google AdMob & UMP SDK:** Vincular `com.google.android.gms:play-services-ads` e `com.google.android.ump:user-messaging-platform` em `AdMobSdkBridge` quando definir IDs de produção (mantidos **Test Ads** nesta fase).
@@ -22,6 +23,12 @@
 - **Módulo Desbloqueado aos `500 U$-D`:** Meta `500 U$-D` confirmada de forma neutra; aguardando nome autoral sem marca de terceiros (*"Monopoly"*), regras sem azar/apostas e definição se o saldo é apenas pré-requisito ou consumido.
 
 ## 4. Pendências de Validação e Documentação Jurídica
-- **Homologação Física / Emulador Android 7.0–13+:** Validar manualmente instalação limpa, atualização sobre versão anterior (`v3 -> v4`), biometria nativa, SAF (`CreateDocument`/`OpenDocument`), `Camera2`, `QR Store`, TalkBack e fluxo QR Friends entre 2 aparelhos. Em caso de falha física, capturar:
+- **Validação complementar em dispositivos:** validar matriz API 24–36, atualização sobre versão anterior com mesma assinatura, biometria, Camera2, QR Store, TalkBack, cadastro novo offline/reconexão e cenários negativos de backup. O roteiro QR Friends de nove testes não substitui esta revisão ampla. Em caso de falha física, capturar:
   `adb logcat -c && adb logcat -v time AndroidRuntime:E SQLiteLog:E ActivityManager:W QrCash*:V *:S`
 - **Pendência Documental — QR GAME (Não autorizada nesta etapa):** Textos finais homologados de **Regulamento**, **Termos de Uso** e **Política de Privacidade** com dados oficiais do controlador (Razão Social, CNPJ, e-mail), incluindo menção ao envio apenas de ID numérica, chave pública ECDSA e `referred_by` opcional ao serviço QR Friends.
+
+## 5. Preparação para publicação (pendente)
+
+- Revisão final de segurança, privacidade, Google Play e AdMob/UMP; confirmar implementação dos SDKs e regras efetivas no código, sem pressupor ativação.
+- Revisar configuração release, assinatura e gerar AAB assinado após autorização. Nenhuma publicação foi realizada.
+- A aprovação funcional relatada não representa aprovação oficial do Google Play nem validação de todos os módulos.

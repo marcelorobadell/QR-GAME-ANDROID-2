@@ -1,13 +1,13 @@
 # 08 — Contratos Externos, QR Friends (`qr-game-api`) e Legado Backend
 
-> **Diretriz Local-First (`0.9.3-qr-friends`):** O aplicativo Android continua operando integralmente sem o antigo backend Laravel (`backend/` permanece desacoplado em disco). As únicas comunicações externas ativas/previstas são governadas por contratos explícitos em `app/`.
+> **Diretriz Local-First (homologação 13/12/2026):** O aplicativo Android continua operando integralmente sem o antigo backend Laravel (`backend/` permanece desacoplado em disco). As únicas comunicações externas ativas/previstas são governadas por contratos explícitos em `app/`.
 
 ## 1. Exceções Externas Permitidas e Contratos Implementados em `app/`
 1. **Sistema QR Friends — Cloudflare Worker `qr-game-api` v1.2.0 (`domain/referrals/ReferralContracts.kt` + `data/remote/QrFriendsApiGateway.kt`):**
    - **URL base oficial:** `https://qr-game-api.dietasmilenares.workers.dev`
    - **Registro público externo (somente leitura pela infraestrutura):** `https://github.com/dietasmilenares/json` (diretório `qr-game/`)
    - **Autenticação Criptográfica (`data/security/QrFriendsCrypto.kt`):**
-     - Par único `ECDSA P-256` (`secp256r1`, `SHA256withECDSA`) por conta no `AndroidKeyStore`. A chave privada **nunca** é exportada ou incluída em backups.
+     - Par único `ECDSA P-256` (`secp256r1`, `SHA256withECDSA`) por conta. A chave portátil é cifrada em repouso por AES do Android Keystore e pode integrar somente o backup explícito cifrado. A chave privada não é enviada ao Worker. Chaves legadas geradas diretamente no Keystore não são exportáveis. O contrato remoto permanece inalterado.
      - Chave pública exportada em formato SEC1 não comprimido (`0x04 || X(32) || Y(32)`, 65 bytes) em Base64URL sem padding (**87 caracteres**).
      - Assinatura ASN.1 DER convertida estritamente para **64 bytes IEEE P1363** (`r[32] || s[32]`) em Base64URL sem padding.
      - String canônica `QRGAME-V1` (6 linhas UTF-8 unidas por `\n`, sem `\n` final): `QRGAME-V1\n<METHOD>\n<PATH>\n<X-QR-Timestamp>\n<X-QR-Nonce>\n<sha256_hex(raw_body)>`.

@@ -15,7 +15,7 @@ A execução 49020507934 falhou em `:app:validateSigningDebug` por falta de `deb
 
 ## Compatibilidade de instalação
 
-APK assinado com chave descartável é exclusivamente para homologação. Não atualiza APK de certificado diferente, inclusive o AI Studio ou outro run com chave descartável. Preferir instalação limpa em dispositivo/perfil de teste sem dados importantes. Não desinstalar uma conta QR Friends existente apenas para trocar a assinatura: desinstalação pode eliminar definitivamente sua chave privada Android Keystore e o acesso remoto. Backup local não recupera a chave privada.
+APK assinado com chave descartável é exclusivamente para homologação. Não atualiza APK de certificado diferente, inclusive o AI Studio ou outro run com chave descartável. Preferir instalação limpa em dispositivo/perfil de teste sem dados importantes. Não desinstalar uma conta QR Friends existente apenas para trocar a assinatura: desinstalação pode eliminar definitivamente sua chave privada Android Keystore e o acesso remoto. Backups antigos sem chave não recuperam identidade perdida; desde o commit 982068b, backups integrais com chave portátil podem recuperar a identidade no cenário homologado. Gerar backup atual antes de remover dados.
 
 ## Chave persistente (opcional)
 
@@ -24,3 +24,9 @@ Para atualizações entre builds com a mesma assinatura, cadastrar no GitHub Set
 ## Estado
 
 Mudança de CI aplicada; confirmar a execução e existência do artefato antes de considerar o build aprovado.
+
+## Consolidação 13/12/2026
+
+- Commit de código: `982068b9a685df05fbd6b7ee7eb2ce05a22d558f` em main (fast-forward a partir de develop).
+- [Run 49122347198](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49122347198) e [run 49158676776](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49158676776): sucesso confirmado; assembleDebug, assinatura, upload APK e suíte de testes aprovados. Artefato main APK: [16694548829](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49158676776/artifacts/16694548829).
+- APK debug não equivale a AAB release; assinatura de produção não foi gerada nem verificada nesta etapa.
