@@ -1836,9 +1836,11 @@ class LocalEcosystemRepository(
 
   private suspend fun attemptRemoteRegistrationAndSync(accountId: String): RemoteSyncTriggerOutcome =
     syncMutex.withLock {
-      reconcileApprovedReferralRewardsLocked(accountId)
       var account = database.accountDao().getById(accountId)
         ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+      if (account.remoteRegistrationStatus.isDeletionInProgress()) return@withLock RemoteSyncTriggerOutcome.Pending("Retome a exclusão integral em Segurança.")
+      reconcileApprovedReferralRewardsLocked(accountId)
+      account = database.accountDao().getById(accountId) ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
 
       if (account.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING.name) {
         _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
@@ -2828,7 +2830,7 @@ class LocalEcosystemRepository(
         }
         val marked = database.withTransaction {
           val current = database.accountDao().getById(accountId) ?: return@withTransaction false
-          if (current.remoteKeyAlias != alias || current.remotePublicKeyBase64 != publicKey || !current.pendingRotationKeyAlias.isNullOrBlank()) return@withTransaction false
+          if (activeAccountId.value != accountId || current.referralId != account.referralId || current.remoteKeyAlias != alias || current.remotePublicKeyBase64 != publicKey || !current.pendingRotationKeyAlias.isNullOrBlank()) return@withTransaction false
           database.accountDao().update(current.copy(remoteRegistrationStatus = RemoteRegistrationStatus.DELETION_PENDING.name))
           true
         }

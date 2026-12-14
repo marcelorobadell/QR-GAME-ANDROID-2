@@ -10,6 +10,8 @@ import com.example.data.preferences.UserPreferencesStore
 import com.example.data.remote.ConnectivityObserver
 import com.example.data.remote.HttpsUrlConnectionTransport
 import com.example.data.remote.QrFriendsApiGateway
+import com.example.data.security.AndroidKeyStoreSecretKeyProvider
+import com.example.data.security.SecretKeyProvider
 import com.example.data.security.PortableEcdsaKeyProvider
 import com.example.data.security.LocalCryptoVault
 import com.example.data.security.QrFriendsCrypto
@@ -30,7 +32,13 @@ class AppContainer(context: Context) {
   }
 
   val cryptoVault: LocalCryptoVault by lazy {
-    LocalCryptoVault(moshi = moshi)
+    val provider = AndroidKeyStoreSecretKeyProvider()
+    val scopedProvider = if (BuildConfig.QR_FRIENDS_STAGING) object : SecretKeyProvider {
+      override fun getOrCreateAesKey(alias: String) = provider.getOrCreateAesKey("staging_$alias")
+      override fun getOrCreateHmacKey(alias: String) = provider.getOrCreateHmacKey("staging_$alias")
+      override fun deleteKey(alias: String) = provider.deleteKey("staging_$alias")
+    } else provider
+    LocalCryptoVault(keyProvider = scopedProvider, moshi = moshi)
   }
 
   val qrFriendsCrypto: QrFriendsCrypto by lazy {

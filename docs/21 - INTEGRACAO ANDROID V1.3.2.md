@@ -10,3 +10,6 @@ Autorizada pelo proprietário. Candidato preparado na branch qa/security-hardeni
 
 ## Portão
 Código candidato não equivale a compilação ou homologação. Conferir CI, testes unitários de exclusão, assinatura APK e fluxo físico com contas fictícias novas, incluindo perda de resposta e retentativa. Produção não será acessada para testes. Auditoria e validação física geral continuam pendentes. O histórico Git de registros de teste preserva commits anteriores; a ausência de IDs refere-se ao JSON atual. Sem AAB/publicação.
+
+## Regressões adicionadas
+QrFriendsDeletionIntegrationTest: confirmação estrita e identidade/assinatura/nonce, proteção contra chave ausente, anonimização e cursor, health contra registro incorreto, perda de resposta e retentativa após recriar repositório com preservação de segunda conta. Testes escritos; execução ainda não comprovada. Chaves AES/HMAC locais também usam namespace separado na build QA. 

@@ -206,6 +206,9 @@ class QrFriendsApiGateway(
         throw IOException("Campo obrigatório 'registry.path' ausente em /v1/health.")
       }
 
+      if (baseUrl == STAGING_BASE_URL && (registryPath != "qr-game/registry.test.json" || apiVersion != "1.3.2")) {
+        throw IOException("Ambiente de homologação incompatível com o registro esperado.")
+      }
       val serverTime = root.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
       RemoteHealthInfo(
@@ -653,7 +656,7 @@ class QrFriendsApiGateway(
 
     val err = parseError(resp.bodyText)
     return@withContext when (err.code) {
-      "INVALID_SIGNATURE", "USER_NOT_FOUND", "LEGACY_USER_NO_KEY", "AUTH_ID_MISSING", "AUTH_HEADERS_MISSING" ->
+      "INVALID_SIGNATURE", "USER_NOT_FOUND", "LEGACY_USER_NO_KEY", "AUTH_ID_MISSING", "AUTH_HEADERS_MISSING", "ACCOUNT_DELETED", "ID_TOMBSTONED" ->
         RemoteAuthVerifyOutcome.AuthRejected(err.code ?: "AUTH_ERROR", err.message ?: "Chave não autorizada.")
       else ->
         RemoteAuthVerifyOutcome.TransientError(err.code ?: "HTTP_${resp.statusCode}", err.message ?: "Erro temporário.")
