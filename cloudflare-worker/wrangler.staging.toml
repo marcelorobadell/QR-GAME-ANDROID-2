@@ -1,0 +1,24 @@
+# Staging exclusivo — configuração preparada, NÃO implantada.
+# Não usar este arquivo para produção nem executar deploy na etapa 05.
+name = "qr-game-api-staging"
+main = "worker.js"
+compatibility_date = "2026-12-14"
+workers_dev = true
+preview_urls = false
+
+[vars]
+REGISTRY_MODE = "staging"
+REGISTRY_REPO = "dietasmilenares/qr-game-staging-data"
+REGISTRY_BRANCH = "main"
+REGISTRY_PATH = "qr-game/registry.test.json"
+
+[[durable_objects.bindings]]
+name = "RG_STATE"
+class_name = "RegistryState"
+
+[[migrations]]
+tag = "v1-staging"
+new_sqlite_classes = ["RegistryState"]
+
+# GITHUB_TOKEN e TOMBSTONE_PEPPER são secrets separados, configurados
+# apenas no staging. Nunca incluir valores neste arquivo.
