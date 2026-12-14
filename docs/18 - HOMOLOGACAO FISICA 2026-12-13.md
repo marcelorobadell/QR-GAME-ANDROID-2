@@ -30,3 +30,7 @@
 ## Limites e próximos passos
 
 A aprovação não equivale a release de produção. Revisar segurança de chaves copiáveis, backups obsoletos, conflitos, recuperação/revogação, privacidade, Google Play, AdMob/UMP, matriz Android, demais módulos e AAB assinado. Manter U$-D como unidade virtual própria, sem equivalência com dólar ou conversão em dinheiro real. Nenhum Worker ou registro remoto foi modificado pela consolidação documental; nenhuma publicação efetuada.
+
+## Atualização posterior — 14/12/2026
+
+Anotação 001 implementada: Rotacionar Chave agora em Configurações → Segurança. A aprovação original de 13/12 permanece histórica; a alteração de interface requer revalidação física específica. Nenhuma nova aprovação manual é presumida.

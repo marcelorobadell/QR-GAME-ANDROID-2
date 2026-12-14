@@ -10,7 +10,7 @@ Este documento permite retomar o desenvolvimento exatamente do ponto atual sem p
 
 ## Próximas Etapas Autorizáveis (ver docs/14)
 1. Revisar segurança do backup, consistência de restauração, assinatura release, privacidade, conformidade Google Play e AdMob/UMP; não confundir o roteiro QR Friends aprovado com homologação universal.
-2. Resolver pendências de produto/SDKs e anotação 001 (mover Rotacionar Chave para Configurações → Segurança), mediante autorização.
+2. Revalidar a interface da Anotação 001 (Rotacionar Chave em Configurações → Segurança, implementada em 14/12/2026); resolver pendências de produto/SDKs mediante autorização.
 3. Gerar AAB release assinado somente após revisão das configurações e autorização; não publicar automaticamente.
 
 ## Instruções para Próxima Sessão

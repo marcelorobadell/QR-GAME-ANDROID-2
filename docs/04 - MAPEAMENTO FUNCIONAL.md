@@ -24,13 +24,13 @@
 - **Notificações (`notifications`):** Alertas locais gerados por compras, conversões, indicações QR Friends, loja e conta, com marcação de leitura no Room.
 - **Histórico Fiscal (`history`):** Linha do tempo das notas registradas no Room com pesquisa e filtros por status.
 - **Conversão (`exchange`):** Simulador e conversor atômico `QR-COIN -> U$-D` (`100.000 : 1`, `RoundingMode.DOWN`) com animação progressiva.
-- **Indicações (`friends`):** Exibição da ID numérica (preservando zeros à esquerda), QR Code em Canvas, cópia de link, regra clara (`5 U$-D` para indicador e indicado mediante evento confirmado), banner de rotação de chave pendente quando aplicável, card de status remoto QR Friends (`NOT_REGISTERED`, `PENDING`, `REGISTERED`, `CONFLICT_LEGACY`, `KEY_LOST`), ações **Registrar no QR Friends**, **Sincronizar Agora** (`/v1/referrals/sync`), **Rotacionar Chave** (`/v1/auth/rotate-key`) e vínculo pré-registro.
+- **Indicações (`friends`):** Exibição da ID numérica (preservando zeros à esquerda), QR Code em Canvas, cópia de link, regra clara (`5 U$-D` para indicador e indicado mediante evento confirmado), banner de rotação de chave pendente quando aplicável, card de status remoto QR Friends (`NOT_REGISTERED`, `PENDING`, `REGISTERED`, `CONFLICT_LEGACY`, `KEY_LOST`), ações **Registrar no QR Friends**, **Sincronizar Agora** (`/v1/referrals/sync`) e vínculo pré-registro.
 - **Missões (`missions`):** Progresso reativo persistido no Room e resgate idempotente de `QR-XP`.
 - **Níveis (`levels`):** Trilha `01 Bronze` a `10 Supreme` com cálculo em `EconomyRulesConfig`.
 - **Conquistas (`achievements`):** Galeria em 9 categorias atualizada reativamente a cada operação no Room.
 - **Loja Interna (`store`):** Catálogo v1.0 em `U$-D` (`1,50` a `5,00 U$-D`), compra atômica debitando apenas `U$-D` (sem tocar `QR-XP`) e botão `Aplicar`/`Aplicado` para equipar tema (`str-1` Obsidian Gold altera a paleta global do app em tempo real) e molduras/emblemas/efeitos.
 - **Estatísticas (`stats`):** Gráfico em Canvas calculado diretamente sobre os lançamentos reais de `QR-COIN` das últimas notas validadas no Room (sem dados fictícios estáticos).
-- **Segurança (`security`):** Diagnóstico do cofre local (sessão, auto-lock, integridade HMAC-SHA256, `RULE_VERSION`, limitações locais transparentes) e **Excluir Conta Local Definitivamente (LGPD)** com confirmação.
+- **Segurança (`security`):** Diagnóstico do cofre local (sessão, auto-lock, integridade HMAC-SHA256, `RULE_VERSION`, limitações locais transparentes) e **Excluir Conta Local Definitivamente (LGPD)** com confirmação. Inclui **Rotacionar Chave** (`/v1/auth/rotate-key`) com explicação contextual, confirmação, estado de recuperação e aviso de novo backup.
 - **Suporte (`support`), Termos (`terms`) e Privacidade (`privacy`):** Conteúdo adaptado ao modelo Local-First; textos jurídicos definitivos seguem pendentes de homologação em `docs/14`.
 
-**Nota de homologação:** mover **Rotacionar Chave** para Configurações → Segurança é anotação pendente; na versão atual continua em QR Friends. Após rotação gerar novo backup.
+**Anotação 001:** ação de rotação transferida para Configurações → Segurança; revalidação física da nova interface pendente. Após rotação gerar novo backup.

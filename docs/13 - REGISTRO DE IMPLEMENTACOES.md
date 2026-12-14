@@ -28,3 +28,7 @@ Status válidos: `Concluído` | `Implementado e não testado` | `Parcialmente im
 - Consolidação fast-forward em main, preservando develop e histórico. Sem publicação ou mudança de Worker.
 - Anotação 001: mover Rotacionar Chave para Configurações → Segurança — pendente. Anotação 002: backup integral — implementada e aprovada no teste 09.
 - Detalhes e limites: [homologação](18%20-%20HOMOLOGACAO%20FISICA%202026-12-13.md).
+
+## 14/12/2026 — Anotação 001
+
+Transferência da ação Rotacionar Chave de QR Friends para Configurações → Segurança. Mantidos ViewModel, repositório, protocolo remoto, mensagens de resultado e ressincronização. Incluídos confirmação/cancelamento, orientação de backup e proteção contra acionamento sem registro/chave ou durante sincronização. Testes Compose adicionados; CI e homologação física da nova interface pendentes.

@@ -9,7 +9,7 @@
 - **Limitação Conhecida da API de Paginação (`since`-only):**
   - O contrato atual de `POST /v1/referrals/sync` na `qr-game-api` v1.2.0 aceita apenas `since` (timestamp) e `limit`, sem cursor composto opaco `(created_at, event_id)`. Caso uma conta receba mais de `limit` eventos (`100`) exatamente no mesmo instante (`cursor == since` com `has_more = true`), a API não avança apenas com `since`. O aplicativo protege a conta interrompendo o loop com status `ERROR` explícito (`cursor não avançou`), nunca marca `SYNCED` e preserva os eventos já processados de forma idempotente; a resolução definitiva para empates massivos superiores a uma página completa dependeria de evolução futura do backend caso seja necessária.
 - **Homologação do roteiro QR Friends:** 9/9 aprovados conforme relato do proprietário em 13/12/2026, incluindo correção e reteste do backup integral. CI main aprovado. Ver [registro](18%20-%20HOMOLOGACAO%20FISICA%202026-12-13.md).
-- **Anotação 001 pendente:** mover Rotacionar Chave para Configurações → Segurança, preservar operação e feedback. Anotação 002 (backup integral) concluída no cenário homologado.
+- **Anotação 001 implementada (14/12/2026):** Rotacionar Chave transferido para Configurações → Segurança, com confirmação, orientação de novo backup e estado da chave. Revalidação física e CI da alteração pendentes. Anotação 002 (backup integral) concluída no cenário homologado.
 - **Segurança pré-release:** backup e senha permitem cópia da identidade, sem exclusividade por dispositivo; revisar recuperação/revogação, backups obsoletos, atomicidade, restauração e privacidade. Chaves antigas perdidas continuam irrecuperáveis.
 
 ## 2. Dependências Externas Opcionais / Maven Online

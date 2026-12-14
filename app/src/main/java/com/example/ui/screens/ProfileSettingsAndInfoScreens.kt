@@ -44,13 +44,16 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -94,6 +97,8 @@ import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.ExactEconomyMath
 import com.example.domain.model.ReceiptStatus
 import com.example.domain.model.ThemeMode
+import com.example.domain.referrals.RemoteRegistrationStatus
+import com.example.domain.referrals.RemoteSyncPhase
 import com.example.ui.components.GlassVaultSurface
 import com.example.ui.components.QrLevelEmblem
 import com.example.ui.theme.QrCashThemeTokens
@@ -965,9 +970,17 @@ fun SecurityScreen(
   onDeleteLocalAccount: () -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
+  ecosystem: LocalEcosystemState = LocalEcosystemState(),
+  isSyncingReferrals: Boolean = false,
+  onRotateKey: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
   var confirmDeletion by remember { mutableStateOf(false) }
+  var confirmRotation by remember(authSession.activeAccountId) { mutableStateOf(false) }
+  val isRegistered = ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED
+  val isBusySync = isSyncingReferrals || ecosystem.remoteSyncPhase == RemoteSyncPhase.SYNCING
+  val canRotate = authSession.isReadyAndUnlocked && ecosystem.isAuthenticated && isRegistered &&
+    (ecosystem.hasLocalEcdsaKey || ecosystem.hasPendingKeyRotation) && !isBusySync
 
   BackHandler(enabled = confirmDeletion) {
     confirmDeletion = false
@@ -982,7 +995,8 @@ fun SecurityScreen(
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = 760.dp)
-        .align(Alignment.TopCenter),
+        .align(Alignment.TopCenter)
+        .testTag("security_list"),
       contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 40.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -1028,6 +1042,44 @@ fun SecurityScreen(
       }
 
       item {
+        GlassVaultSurface(accentColor = colors.cyanNeon) {
+          Text("Identidade criptográfica QR Friends", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            "A chave protege a autenticação da sua conta no QR Friends. Rotacionar substitui a chave atual, sem alterar seu ID, saldo ou indicações. Após a confirmação, gere um novo backup integral: backups com a chave antiga não autenticam mais no servidor.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          val keyStatus = when {
+            ecosystem.hasPendingKeyRotation -> "Rotação pendente de confirmação. Retome a operação quando possível."
+            ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.KEY_LOST || (isRegistered && !ecosystem.hasLocalEcdsaKey) -> "Chave indisponível. Restaure um backup integral com a chave vigente."
+            !isRegistered -> "Registre sua conta no QR Friends antes de rotacionar a chave."
+            else -> "Chave local disponível."
+          }
+          Text(keyStatus, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+            modifier = Modifier.testTag("security_key_status"))
+          if (ecosystem.hasPendingKeyRotation && !ecosystem.lastReferralSyncError.isNullOrBlank()) {
+            Text(ecosystem.lastReferralSyncError, style = MaterialTheme.typography.bodySmall, color = colors.goldPrimary)
+          }
+          Spacer(modifier = Modifier.height(12.dp))
+          OutlinedButton(
+            onClick = { confirmRotation = true },
+            enabled = canRotate,
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("security_rotate_key_btn"),
+          ) {
+            if (isBusySync) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+              Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(if (ecosystem.hasPendingKeyRotation) "Retomar Rotação" else "Rotacionar Chave")
+          }
+        }
+      }
+
+      item {
         OutlinedButton(
           onClick = { confirmDeletion = true },
           modifier = Modifier
@@ -1041,6 +1093,29 @@ fun SecurityScreen(
           Text("Excluir Conta Local Definitivamente (LGPD)")
         }
       }
+    }
+
+    if (confirmRotation) {
+      AlertDialog(
+        onDismissRequest = { confirmRotation = false },
+        title = { Text(if (ecosystem.hasPendingKeyRotation) "Retomar rotação da chave?" else "Rotacionar chave do QR Friends?") },
+        text = { Text("A operação mantém sua conta e recompensas. Quando a nova chave for confirmada, exporte um novo backup para preservar o acesso remoto.") },
+        confirmButton = {
+          TextButton(
+            enabled = canRotate,
+            onClick = {
+              confirmRotation = false
+              if (canRotate) onRotateKey()
+            },
+            modifier = Modifier.testTag("security_confirm_rotate_btn"),
+          ) { Text("Confirmar") }
+        },
+        dismissButton = {
+          TextButton(onClick = { confirmRotation = false }, modifier = Modifier.testTag("security_cancel_rotate_btn")) {
+            Text("Cancelar")
+          }
+        },
+      )
     }
 
     AnimatedVisibility(

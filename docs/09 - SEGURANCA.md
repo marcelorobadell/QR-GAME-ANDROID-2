@@ -38,3 +38,7 @@
 - Arquivo de backup e senha juntos constituem credencial copiável. Não há exclusividade por dispositivo nem revogação automática após restauração. Rotacionar a chave invalida backups anteriores para autenticação; exportar novamente.
 - Homologação de 13/12/2026 comprova recuperação e ausência de crédito duplicado no cenário relatado, não resistência a adulteração deliberada, cópias simultâneas, rollback de backup ou perda de chave em todas as versões Android.
 - Revisar atomicidade entre cofre e Room, conflitos de importação, confirmação remota da chave, KDF, limites de entrada, backup antigo, senha incorreta, privacidade do registro público, exclusão de dados e política de recuperação antes da liberação. Não armazenar credenciais de teste ou chaves privadas nesta documentação.
+
+## 4. Localização da rotação (Anotação 001, 14/12/2026)
+
+A ação manual está em Configurações → Segurança, com confirmação explícita e orientação para exportar novo backup após sucesso. QR Friends conserva apenas ações de registro/sincronização e informações de estado. A lógica de rotação e seu feedback permanecem no mesmo ViewModel/repositório; não houve mudança no Worker.

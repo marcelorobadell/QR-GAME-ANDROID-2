@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Refresh
@@ -47,7 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import java.text.SimpleDateFormat
@@ -592,7 +590,6 @@ fun FriendsScreen(
   onApplyReferralCode: (String) -> Unit = {},
   onSyncNow: () -> Unit = {},
   onRegisterRemotely: (String?) -> Unit = {},
-  onRotateKey: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
   val clipboard = LocalClipboardManager.current
@@ -723,7 +720,7 @@ fun FriendsScreen(
         if (ecosystem.hasPendingKeyRotation) {
           Spacer(modifier = Modifier.height(8.dp))
           Text(
-            text = "Rotação de chave ECDSA em recuperação: chave antiga e nova chave pendente estão preservadas com segurança até confirmação remota.",
+            text = "Rotação de chave em recuperação. Consulte Configurações → Segurança para acompanhar.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.goldPrimary,
             modifier = Modifier.testTag("friends_pending_rotation_banner"),
@@ -784,17 +781,6 @@ fun FriendsScreen(
               Text("Sincronizar Agora")
             }
 
-            OutlinedButton(
-              onClick = onRotateKey,
-              enabled = !isBusySync,
-              modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("friends_rotate_key_btn"),
-            ) {
-              Icon(Icons.Filled.Key, contentDescription = "Rotacionar chave ECDSA", modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(4.dp))
-              Text("Rotacionar Chave")
-            }
           }
         }
       }

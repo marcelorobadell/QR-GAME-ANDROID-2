@@ -357,7 +357,6 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     onApplyReferralCode = viewModel::applyReferralCode,
                     onSyncNow = viewModel::syncQrFriendsNow,
                     onRegisterRemotely = viewModel::registerLegacyQrFriendsAccount,
-                    onRotateKey = viewModel::rotateQrFriendsKey,
                   )
                 }
 
@@ -457,6 +456,9 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     onDeleteLocalAccount = viewModel::deleteLocalAccount,
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
+                    ecosystem = ecosystem,
+                    isSyncingReferrals = isSyncingReferrals,
+                    onRotateKey = viewModel::rotateQrFriendsKey,
                   )
                 }
 

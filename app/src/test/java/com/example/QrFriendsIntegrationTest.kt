@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,6 +43,7 @@ import com.example.ui.IdCheckUiState
 import com.example.ui.ReferrerCheckUiState
 import com.example.ui.screens.AuthGateScreen
 import com.example.ui.screens.FriendsScreen
+import com.example.ui.screens.SecurityScreen
 import com.example.ui.theme.QrCashTheme
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -786,7 +788,7 @@ class QrFriendsIntegrationTest {
   }
 
   @Test
-  fun `21b_compose_ui_shows_friends_sync_and_key_rotation_actions_honestly`() {
+  fun `21b_compose_ui_shows_friends_sync_without_rotation_action`() {
     var synced = false
 
     composeRule.setContent {
@@ -810,7 +812,53 @@ class QrFriendsIntegrationTest {
     composeRule.onNodeWithTag("friends_list").performScrollToNode(hasTestTag("friends_sync_now_btn"))
     composeRule.onNodeWithTag("friends_sync_now_btn").performClick()
     assertTrue(synced)
-    composeRule.onNodeWithTag("friends_rotate_key_btn").assertIsDisplayed()
+    composeRule.onNodeWithTag("friends_rotate_key_btn").assertDoesNotExist()
+  }
+
+  @Test
+  fun `21c_security_rotation_requires_confirmation_and_calls_existing_action_once`() {
+    var rotations = 0
+    composeRule.setContent {
+      QrCashTheme {
+        SecurityScreen(
+          authSession = LocalAuthSession(activeAccountId = "test", isSessionUnlocked = true),
+          integrityVerified = true,
+          onDeleteLocalAccount = {},
+          onBack = {},
+          contentPadding = PaddingValues(0.dp),
+          ecosystem = LocalEcosystemState(isAuthenticated = true,
+            remoteRegistrationStatus = RemoteRegistrationStatus.REGISTERED, hasLocalEcdsaKey = true),
+          onRotateKey = { rotations++ },
+        )
+      }
+    }
+    composeRule.onNodeWithTag("security_list").performScrollToNode(hasTestTag("security_rotate_key_btn"))
+    composeRule.onNodeWithTag("security_rotate_key_btn").performClick()
+    composeRule.onNodeWithTag("security_cancel_rotate_btn").performClick()
+    assertEquals(0, rotations)
+    composeRule.onNodeWithTag("security_rotate_key_btn").performClick()
+    composeRule.onNodeWithTag("security_confirm_rotate_btn").performClick()
+    assertEquals(1, rotations)
+  }
+
+  @Test
+  fun `21d_security_rotation_disabled_when_key_lost_or_unregistered`() {
+    composeRule.setContent {
+      QrCashTheme {
+        SecurityScreen(
+          authSession = LocalAuthSession(activeAccountId = "test", isSessionUnlocked = true),
+          integrityVerified = true,
+          onDeleteLocalAccount = {},
+          onBack = {},
+          contentPadding = PaddingValues(0.dp),
+          ecosystem = LocalEcosystemState(isAuthenticated = true,
+            remoteRegistrationStatus = RemoteRegistrationStatus.KEY_LOST, hasLocalEcdsaKey = false),
+          onRotateKey = { error("Rotation must be disabled") },
+        )
+      }
+    }
+    composeRule.onNodeWithTag("security_list").performScrollToNode(hasTestTag("security_rotate_key_btn"))
+    composeRule.onNodeWithTag("security_rotate_key_btn").assertIsNotEnabled()
   }
 
   @Test
