@@ -25,6 +25,8 @@ jobs:
           keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 1 -dname "CN=QA only"
           chmod +x gradlew
           ./gradlew :app:assembleDebug -PqrFriendsStaging=true --stacktrace
+      - name: Free temporary runner cache
+        run: rm -rf "$HOME/.gradle/caches"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -33,10 +35,11 @@ jobs:
       - name: Validate review login on clean installation
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
-          target: google_apis
+          api-level: 30
+          target: google_atd
           arch: x86_64
           disk-size: 2048M
+          emulator-boot-timeout: 180
           disable-animations: true
           script: python3 .github/scripts/review-emulator.py
       - name: Preserve QA evidence
