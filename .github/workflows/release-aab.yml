@@ -1,4 +1,4 @@
-name: Generate unsigned release bundle
+name: Generate release bundle for local signing
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
-      - name: Generate unsigned bundle
+      - name: Generate bundle with temporary signing
         shell: bash
         run: |
           set -euo pipefail
@@ -31,11 +31,14 @@ jobs:
           export STORE_PASSWORD=temporary-ci
           export KEY_PASSWORD=temporary-ci
           chmod +x gradlew
-          ./gradlew :app:bundleRelease --stacktrace
-      - name: Upload unsigned bundle
+          ./gradlew :app:bundleRelease --stacktrace \
+            -PadmobAppId=ca-app-pub-6870241712967285~8330237849 \
+            -PadmobBannerId=ca-app-pub-6870241712967285/5451270556 \
+            -PadmobRewardedId=ca-app-pub-6870241712967285/8341332784
+      - name: Upload intermediate bundle
         uses: actions/upload-artifact@v4
         with:
-          name: qr-cash-game-unsigned-aab
+          name: qr-cash-game-intermediate-aab
           path: app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 3
