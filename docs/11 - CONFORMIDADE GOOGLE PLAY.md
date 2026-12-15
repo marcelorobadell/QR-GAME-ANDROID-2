@@ -1,5 +1,7 @@
 # 11 — Conformidade Google Play
 
+> **Continuidade vigente — 14/12/2026, 22h51:** consultar primeiro [31 — Continuidade MVP e liberação Google Play](31%20-%20CONTINUIDADE%20MVP%20E%20LIBERACAO%20GOOGLE%20PLAY.md). Este é o estado consolidado após confronto com código, CI e infraestrutura. Próximo item: **05 — configuração definitiva do AdMob**. Política pública publicada, canal externo definido; exclusão em produção, assinatura/AAB adiados para a fase final. Mudança de visibilidade do registro dispensada conforme decisão registrada em docs/01 e docs/11, sem atestar conformidade dos dados. AdMob: seis aceites preservados, 07 aprovado no cenário observado, critério de botão no cadastro não aplicável; validação UMP obrigatória regional pendente conforme aplicabilidade. As seções abaixo são histórico e não devem reabrir atividades aprovadas.
+
 ## Critérios Verificados no Código Atual (`0.9.0-local-first`)
 - **Permissões no `AndroidManifest.xml`:** Declara exclusivamente `VIBRATE` (normal) e `CAMERA` (solicitada em runtime no fluxo do scanner, com `android.hardware.camera.any` `required="false"`). Não declara `READ_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES` nem `READ_MEDIA_VIDEO`.
 - **Seleção de Mídia & Backup Zero-Permission:** `ScanScreen` utiliza `ActivityResultContracts.PickVisualMedia` (Android Photo Picker); a exportação e restauração de backup criptografado em `ProfileScreen` / `AuthGateScreen` usam Storage Access Framework (`CreateDocument` / `OpenDocument`), sem permissões amplas de armazenamento.

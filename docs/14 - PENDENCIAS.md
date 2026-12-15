@@ -1,5 +1,7 @@
 # 14 — Pendências Conhecidas (atualizado 13/12/2026)
 
+> **Continuidade vigente — 14/12/2026, 22h51:** consultar primeiro [31 — Continuidade MVP e liberação Google Play](31%20-%20CONTINUIDADE%20MVP%20E%20LIBERACAO%20GOOGLE%20PLAY.md). Este é o estado consolidado após confronto com código, CI e infraestrutura. Próximo item: **05 — configuração definitiva do AdMob**. Política pública publicada, canal externo definido; exclusão em produção, assinatura/AAB adiados para a fase final. Mudança de visibilidade do registro dispensada conforme decisão registrada em docs/01 e docs/11, sem atestar conformidade dos dados. AdMob: seis aceites preservados, 07 aprovado no cenário observado, critério de botão no cadastro não aplicável; validação UMP obrigatória regional pendente conforme aplicabilidade. As seções abaixo são histórico e não devem reabrir atividades aprovadas.
+
 ## 1. QR Friends (`qr-game-api` v1.2.0) — Itens Resolvidos e Limitações Conhecidas
 - **Implementado e Encerrado no Código (`0.9.3-qr-friends`):**
   - Regras econômicas definitivas aprovadas e aplicadas: **`5 U$-D` (`5_000_000L` micros) para o indicador (`referrer`) e `5 U$-D` (`5_000_000L` micros) para o indicado (`referee`)** diretamente no evento remoto confirmado `referral.created`, sem exigência de 1ª NFC-e, centralizados em `EconomyRulesConfig`, com proteção contra duplicidade de legados e complemento idempotente de eventos `referee` previamente sincronizados com `0 U$-D`.

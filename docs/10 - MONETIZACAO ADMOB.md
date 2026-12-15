@@ -1,5 +1,7 @@
 # 10 — Monetização Google AdMob (Arquitetura Modular Local-First)
 
+> **Continuidade vigente — 14/12/2026, 22h51:** consultar primeiro [31 — Continuidade MVP e liberação Google Play](31%20-%20CONTINUIDADE%20MVP%20E%20LIBERACAO%20GOOGLE%20PLAY.md). Este é o estado consolidado após confronto com código, CI e infraestrutura. Próximo item: **05 — configuração definitiva do AdMob**. Política pública publicada, canal externo definido; exclusão em produção, assinatura/AAB adiados para a fase final. Mudança de visibilidade do registro dispensada conforme decisão registrada em docs/01 e docs/11, sem atestar conformidade dos dados. AdMob: seis aceites preservados, 07 aprovado no cenário observado, critério de botão no cadastro não aplicável; validação UMP obrigatória regional pendente conforme aplicabilidade. As seções abaixo são histórico e não devem reabrir atividades aprovadas.
+
 ## Formatos Previstos
 - Banner, Native Ads (com selo `"Publicidade"` explícito), Interstitial, Rewarded, Rewarded Interstitial e App Open.
 

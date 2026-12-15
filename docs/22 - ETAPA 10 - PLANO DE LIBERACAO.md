@@ -1,5 +1,7 @@
 # ETAPA 10 — Preparação e liberação controlada em produção
 
+> **Continuidade vigente — 14/12/2026, 22h51:** consultar primeiro [31 — Continuidade MVP e liberação Google Play](31%20-%20CONTINUIDADE%20MVP%20E%20LIBERACAO%20GOOGLE%20PLAY.md). Este é o estado consolidado após confronto com código, CI e infraestrutura. Próximo item: **05 — configuração definitiva do AdMob**. Política pública publicada, canal externo definido; exclusão em produção, assinatura/AAB adiados para a fase final. Mudança de visibilidade do registro dispensada conforme decisão registrada em docs/01 e docs/11, sem atestar conformidade dos dados. AdMob: seis aceites preservados, 07 aprovado no cenário observado, critério de botão no cadastro não aplicável; validação UMP obrigatória regional pendente conforme aplicabilidade. As seções abaixo são histórico e não devem reabrir atividades aprovadas.
+
 Data: 14/12/2026. Estado: em andamento; atividade 10.01 autorizada e concluída. Produção não autorizada. Repositório marcelorobadell/QR-GAME-ANDROID-2; branch qa/security-hardening-20261214; PR #1 em rascunho. Não fazer merge, deploy, publicação, exclusão administrativa, alteração de credenciais ou dados de produção sem autorização específica.
 
 ## Base e evidências preservadas
