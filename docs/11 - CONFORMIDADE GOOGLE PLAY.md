@@ -109,3 +109,15 @@ Política QR Game atualizada no repositório público sistemacodigolucrativo/pol
 
 ## Política pública — implantação concluída (14/12/2026)
 GitHub Pages ativado pelo proprietário. Run 49438589103 do repositório sistemacodigolucrativo/politicas_de_privacidade: build, deploy e report-build-status concluídos com sucesso. O proprietário confirmou disponibilidade da página https://sistemacodigolucrativo.github.io/politicas_de_privacidade/qr-game-cash/. A tentativa independente via ferramenta web não conseguiu abrir a URL; disponibilidade aceita por relato do proprietário e evidência de implantação, não por inspeção HTTP independente. Política pública: concluída nesse escopo. URL externa de solicitação: mesma página com #exclusao; seção e link de e-mail verificados no HTML versionado. Atendimento efetivo, identidade do responsável e exclusão em produção permanecem requisitos separados. Próximo foco: confirmar canal de atendimento e exclusão de conta em produção, preservar homologações anteriores. Nenhuma alteração no backend ou código Android.
+
+
+## Canal externo de exclusão — decisão do proprietário (14/12/2026)
+
+Adotar o e-mail de suporte do desenvolvedor como canal oficial de solicitações de exclusão de conta/dados e privacidade, sem novo sistema ou formulário. Reaproveitar seção pública existente, conforme orientação Google Play https://support.google.com/googleplay/android-developer/answer/13327111?hl=pt-BR.
+
+Dados definidos para preenchimento posterior no Play Console:
+- E-mail de suporte do aplicativo: sistemacodigolucrativo@gmail.com
+- URL da política de privacidade: https://sistemacodigolucrativo.github.io/politicas_de_privacidade/qr-game-cash/
+- URL de solicitação de exclusão de conta: https://sistemacodigolucrativo.github.io/politicas_de_privacidade/qr-game-cash/#exclusao
+
+A seção id="exclusao" e link mailto com assunto de solicitação foram conferidos no HTML público versionado, blob 32083f5efbcee6a0505251cdc7b02cfa24a860b3. Implantação Pages previamente comprovada e disponibilidade da página confirmada pelo proprietário. Canal externo disponibilizado e definido, sem necessidade de nova implementação. A operação de atendimento por e-mail exige monitoramento e verificação proporcional da titularidade, sem solicitar senha, chave privada ou backup, e efetivação da exclusão de dados associados. A mera disponibilização do e-mail não comprova atendimento nem exclusão remota; não classificar a exclusão em produção como concluída. Campos do Play Console preparados, não preenchidos nem submetidos, pois não há acesso direto ao painel nesta sessão. Nenhuma alteração no código, na infraestrutura ou nos registros de usuários. Próximo ponto: confirmar disponibilidade do mecanismo de exclusão em produção sem repetir a homologação já aprovada em staging; qualquer deploy exige autorização específica. Assinatura/AAB ao final.

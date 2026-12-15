@@ -174,3 +174,15 @@ Estado: 6/8 aprovados (75%); 02 e 07 pendentes da validação específica do nov
 
 ## Validação do candidato UMP — 14/12/2026
 Run 49431949340 concluído com sucesso, APK artifact 16830395230, commit de código 54ceb0692dffdb99dfc0f6e0e68d827c68418b26. Proprietário instalou o APK e confirmou que a opção Privacidade dos anúncios deixou de aparecer em Configurações: teste 07 aprovado no cenário observado (sem exigência aparente de revisão), sem prova independente do valor do SDK. Seis aceites anteriores preservados. Testes 02 e 07 no cenário de consentimento obrigatório permanecem pendentes. Critério 02 não exige botão no cadastro. Próximo passo: obter App ID do titular com mensagem europeia configurada/publicada no painel, manter unidades de anúncio oficiais de teste; simular EEA em emulador ou aparelho físico registrado com hash oficial UMP. A simulação não é garantida com o App ID demonstrativo nem com aparelho físico não registrado. Workflow preparado para execução manual; conector atual não oferece dispatch. Não gerar builds sem pré-requisitos nem alterar produção. Fonte: https://developers.google.com/admob/android/next-gen/privacy. Sem nova alteração de código.
+
+
+## Canal externo de exclusão — decisão do proprietário (14/12/2026)
+
+Adotar o e-mail de suporte do desenvolvedor como canal oficial de solicitações de exclusão de conta/dados e privacidade, sem novo sistema ou formulário. Reaproveitar seção pública existente, conforme orientação Google Play https://support.google.com/googleplay/android-developer/answer/13327111?hl=pt-BR.
+
+Dados definidos para preenchimento posterior no Play Console:
+- E-mail de suporte do aplicativo: sistemacodigolucrativo@gmail.com
+- URL da política de privacidade: https://sistemacodigolucrativo.github.io/politicas_de_privacidade/qr-game-cash/
+- URL de solicitação de exclusão de conta: https://sistemacodigolucrativo.github.io/politicas_de_privacidade/qr-game-cash/#exclusao
+
+A seção id="exclusao" e link mailto com assunto de solicitação foram conferidos no HTML público versionado, blob 32083f5efbcee6a0505251cdc7b02cfa24a860b3. Implantação Pages previamente comprovada e disponibilidade da página confirmada pelo proprietário. Canal externo disponibilizado e definido, sem necessidade de nova implementação. A operação de atendimento por e-mail exige monitoramento e verificação proporcional da titularidade, sem solicitar senha, chave privada ou backup, e efetivação da exclusão de dados associados. A mera disponibilização do e-mail não comprova atendimento nem exclusão remota; não classificar a exclusão em produção como concluída. Campos do Play Console preparados, não preenchidos nem submetidos, pois não há acesso direto ao painel nesta sessão. Nenhuma alteração no código, na infraestrutura ou nos registros de usuários. Próximo ponto: confirmar disponibilidade do mecanismo de exclusão em produção sem repetir a homologação já aprovada em staging; qualquer deploy exige autorização específica. Assinatura/AAB ao final.
