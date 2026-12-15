@@ -54,7 +54,7 @@ Classificação histórica: seis aprovados, dois pendentes após Live; 07 poster
 | 02 Canal externo de exclusão | Disponibilizado e documentado | Monitorar e-mail, atender solicitações e garantir exclusão real; preencher campo na Play Console |
 | 03 Exclusão integral em produção | Adiado para fase final por decisão expressa | Promover Worker homologado sob autorização, preparar configuração segura e confirmar operação |
 | 04 Registro remoto | Mudança para privado dispensada por decisão registrada do proprietário em docs/01 e docs/11 | Registro continua público. Risco de exposição de IDs/chaves públicas/vínculos e cópias históricas permanece; não confundir decisão com conformidade LGPD/Google. Avaliar se proteção e base legal efetivas são suficientes antes do lançamento. Não alterar visibilidade sem nova autorização. |
-| 05 AdMob definitivo | Configuração em andamento | Cadastro e IDs registrados; confirmar recompensa, mensagens de privacidade, prontidão/revisão e autorização de ativação; ver seção 7 |
+| 05 AdMob definitivo | Configuração em andamento | Cadastro e IDs registrados; recompensa confirmada pelo proprietário; próxima atividade: mensagens de privacidade (05.05). Prontidão/revisão e autorização de ativação pendentes; ver seção 7 |
 | 06 Segurança dos dados | Pendente de preenchimento | Declarar fluxos reais, inclusive SDK, compartilhamento/publicidade, identificadores e dados de diagnóstico; não afirmar que tudo fica no aparelho |
 | 07 Anúncios e AD_ID | Pendente | Declarar conforme build final e manifesto mesclado |
 | 08 Público-alvo e classificação | Pendente | Definir no painel, considerar regras Families quando aplicáveis |
@@ -83,7 +83,14 @@ Na fase final: conferir configuração de produção (incluindo modo, pepper est
    - `admobBannerId=ca-app-pub-6870241712967285/5451270556`
    - `admobRewardedId=ca-app-pub-6870241712967285/8341332784`
    - O `app/build.gradle.kts` já aceita essas propriedades via `-P` no Gradle e mantém IDs de teste no debug. Como a presença dos três IDs válidos habilita anúncios no release, manter os valores somente neste registro até autorização específica de ativação; não adicionar a `gradle.properties` nem injetar no CI neste momento. Nenhum build adicional necessário para registrar os IDs. A configuração efetiva do AAB fica condicionada à autorização de anúncios reais. Não solicitar credenciais.
-3. Configurar recompensa 80 QR-XP, mensagens de privacidade aplicáveis e requisitos de prontidão do AdMob, incluindo app-ads.txt quando exigido pelo painel; validar UMP somente onde necessário. Não gerar APK adicional sem motivo técnico.
+3. Recompensa de 80 QR-XP no bloco Premiado: configuração no painel confirmada pelo proprietário em 15/12/2026 (aceite declaratório, sem inspeção direta do painel). Manter recompensa, intervalo e limites já homologados no aplicativo.
+   - 05.01 Cadastro: concluído; vinculação à loja ainda pendente.
+   - 05.02 Identificadores: recebidos e conferidos sintaticamente.
+   - 05.03 Registro da configuração de lançamento: concluído; injeção efetiva dos IDs e ativação de anúncios reais aguardam autorização específica.
+   - 05.04 Recompensa: confirmada pelo proprietário.
+   - **05.05 Privacidade e consentimento: próxima atividade.** Abrir Privacidade e mensagens no painel AdMob, configurar mensagens aplicáveis e validar UMP somente onde necessário.
+   - 05.06 Prontidão: pendente; conferir revisão, vinculação à loja e app-ads.txt quando exigido pelo painel.
+   - 05.07 Validação final: pendente; verificar apenas requisitos indispensáveis, sem repetir aceites anteriores. Não gerar APK adicional sem motivo técnico.
 4. Prosseguir com itens 06–12 de conformidade, depois com portões finais adiados (Worker, exclusão efetiva, assinatura/AAB e envio). Não iniciar deploy nem publicação sem autorização.
 
 ## 8. Backlog, não autorização de desenvolvimento
