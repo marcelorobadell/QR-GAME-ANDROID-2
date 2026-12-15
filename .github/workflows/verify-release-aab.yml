@@ -1,7 +1,7 @@
 name: Verify release bundle
 on:
   push:
-    branches: [qa/security-hardening-20261214]
+    branches: [qa/play-review-access]
     paths: [.github/workflows/verify-release-aab.yml]
   workflow_dispatch:
 permissions:
@@ -21,9 +21,9 @@ jobs:
           packages: 'build-tools;36.0.0 platform-tools'
       - uses: actions/download-artifact@v4
         with:
-          name: qr-cash-game-intermediate-aab
+          name: review-access-intermediate-aab
           github-token: ${{ github.token }}
-          run-id: 49610386358
+          run-id: 49626171835
           path: bundle
       - name: Verify bundle and generated APK
         run: |
