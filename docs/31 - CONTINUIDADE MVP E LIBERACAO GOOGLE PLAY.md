@@ -75,23 +75,86 @@ Campos da Play Console ainda não comprovados como preenchidos. Canal e-mail nã
 Manter as cinco atividades integralmente encerradas (10.01–10.04 e 10.07), sem reiniciar a contagem ou confundir implantação com homologação. 10.05 avançou: política publicada e canal externo disponível, mas proteção e exclusão operacional não integralmente comprovadas. 10.06: comunicação restaurada, risco de credenciais e configuração do candidato ainda a conferir; decisão anterior do proprietário sobre token respeitada, sem presumir revogação. 10.08 e 10.09: assinatura/AAB e recuperação de infraestrutura de produção não finalizados; conferir proteção de dados/reversão mínima na fase final, sem ciclo adicional não essencial. 10.10–10.12: autorização, implantação e verificação pós-implantação aguardam fase final. Este quadro substitui cronogramas históricos como orientação vigente, sem inventar conclusão.
 Na fase final: conferir configuração de produção (incluindo modo, pepper estável e seguro, registro e DO; manter segredos fora do código), ponto de recuperação consistente e revogações, autorização específica, promover candidato v1.3.3, validar saúde e integridade e exclusão efetiva com procedimento controlado; não repetir homologação completa. Não reverter cegamente para versão incompatível com revogações. Depois preparar AAB assinado, conferir pacote/versionCode/certificado/16 KB/manifesto, formulários e autorização de submissão. Não declarar pronto antes de resolver impedimentos efetivos.
 
-## 7. Ponto exato de retomada
-**Próxima atividade: 05 — Configuração definitiva do Google AdMob.**
-1. Cadastro do QR Cash Game (Android) no AdMob confirmado por captura do proprietário em 14/12/2026; painel indica `Requer revisão`. Vinculação à loja/pacote definitivo ainda não comprovada.
-2. Identificadores públicos informados pelo proprietário e conferidos sintaticamente; mesmo publisher, blocos distintos. Registro de configuração de lançamento em 15/12/2026, sem ativação:
-   - `admobAppId=ca-app-pub-6870241712967285~8330237849`
-   - `admobBannerId=ca-app-pub-6870241712967285/5451270556`
-   - `admobRewardedId=ca-app-pub-6870241712967285/8341332784`
-   - O `app/build.gradle.kts` já aceita essas propriedades via `-P` no Gradle e mantém IDs de teste no debug. Como a presença dos três IDs válidos habilita anúncios no release, manter os valores somente neste registro até autorização específica de ativação; não adicionar a `gradle.properties` nem injetar no CI neste momento. Nenhum build adicional necessário para registrar os IDs. A configuração efetiva do AAB fica condicionada à autorização de anúncios reais. Não solicitar credenciais.
-3. Recompensa de 80 QR-XP no bloco Premiado: configuração no painel confirmada pelo proprietário em 15/12/2026 (aceite declaratório, sem inspeção direta do painel). Manter recompensa, intervalo e limites já homologados no aplicativo.
-   - 05.01 Cadastro: concluído; vinculação à loja ainda pendente.
-   - 05.02 Identificadores: recebidos e conferidos sintaticamente.
-   - 05.03 Registro da configuração de lançamento: concluído; injeção efetiva dos IDs e ativação de anúncios reais aguardam autorização específica.
-   - 05.04 Recompensa: confirmada pelo proprietário.
-   - **05.05 Privacidade e consentimento: próxima atividade.** Abrir Privacidade e mensagens no painel AdMob, configurar mensagens aplicáveis e validar UMP somente onde necessário.
-   - 05.06 Prontidão: pendente; conferir revisão, vinculação à loja e app-ads.txt quando exigido pelo painel.
-   - 05.07 Validação final: pendente; verificar apenas requisitos indispensáveis, sem repetir aceites anteriores. Não gerar APK adicional sem motivo técnico.
-4. Prosseguir com itens 06–12 de conformidade, depois com portões finais adiados (Worker, exclusão efetiva, assinatura/AAB e envio). Não iniciar deploy nem publicação sem autorização.
+## 7. Plano auditado — Configuração definitiva do Google AdMob
+Revisão: 15/12/2026. Escopo: MVP aprovado; sem reabrir homologações.
+Aplicativo: QR Cash Game | Android
+Pacote: com.aistudio.qrcashgame.xkqzpm
+Painel: https://admob.google.com/
+
+### 05.01 — Cadastro [CONCLUÍDO]
+- Cadastro como aplicativo Android ainda não publicado, confirmado por captura do proprietário.
+- Não criar outro cadastro. Manter o App ID existente.
+- Vincular a ficha pública do Google Play após disponibilização, conferindo o pacote. A vinculação e a revisão AdMob são pendências de monetização, não pré-requisitos para o primeiro envio à Play.
+Fonte: https://support.google.com/admob/answer/9989980
+
+### 05.02 — Identificadores [CONCLUÍDO]
+- App ID: ca-app-pub-6870241712967285~8330237849
+- Banner ID: ca-app-pub-6870241712967285/5451270556
+- Rewarded ID: ca-app-pub-6870241712967285/8341332784
+- IDs recebidos do proprietário; formato, publisher comum e distinção entre blocos conferidos. Não houve consulta direta autenticada ao painel.
+Fontes:
+https://support.google.com/admob/answer/7311346
+https://support.google.com/admob/answer/7311747
+
+### 05.03 — Configuração de lançamento [REGISTRO CONCLUÍDO; ATIVAÇÃO PENDENTE]
+- Gradle já recebe admobAppId, admobBannerId e admobRewardedId via propriedades -P; o manifesto usa o placeholder admobAppId.
+- GMA Next-Gen 1.7.0 e UMP 4.0.0 conferidos no Gradle. Não atualizar dependências sem necessidade comprovada.
+- Debug mantém unidades de teste. A presença dos três IDs válidos habilita anúncios no release; não injetá-los no CI nem em gradle.properties antes de autorização específica.
+- Na geração autorizada do AAB, fornecer os três IDs; conferir o App ID no manifesto mesclado e na inicialização do SDK, e as unidades no build. Não gerar APK adicional somente para registrar IDs.
+Fontes:
+https://developers.google.com/admob/android/next-gen/quick-start
+https://developers.google.com/admob/android/next-gen/test-ads
+https://developers.google.com/admob/android/privacy/release-notes
+
+### 05.04 — Recompensa [CONCLUÍDO]
+- Bloco Premiado (Rewarded): 80 QR-XP, confirmado pelo proprietário em 15/12/2026.
+- Preservar intervalo de 60 segundos, limite de 8 por dia e crédito mediante confirmação do SDK; U$-D inalterado.
+- Recompensa exclusivamente interna, sem dinheiro real, conversão monetária ou transferência a terceiros. Preservar uso voluntário, informação prévia clara e possibilidade de dispensar o anúncio sem prejudicar o uso normal.
+- Manter os aceites anteriores. A confirmação do painel é declaratória, não inspeção independente; o cenário de encerramento antecipado aprovado não comprova todos os comportamentos de dispensa.
+Fonte: https://support.google.com/admob/answer/7313578
+
+### 05.05 — Privacidade e consentimento [PRÓXIMA ATIVIDADE]
+1. Abrir AdMob > Privacidade e mensagens.
+2. Definir países de distribuição/monetização antes de escolher a abrangência das mensagens. Não presumir lançamento exclusivo no Brasil.
+3. Para EEE, Reino Unido e Suíça, configurar a mensagem de regulamentações europeias da CMP do Google, quando aplicável; CMP certificada com TCF é exigida para publicidade personalizada nessas regiões.
+4. Selecionar QR Cash Game, idiomas compatíveis com o app e política:
+   https://sistemacodigolucrativo.github.io/politicas_de_privacidade/qr-game-cash/
+5. Recomenda-se segmentação regional, opção de recusa visível e gestão de escolhas. Revisar prévia, parceiros e idiomas; salvar rascunho ou publicar a mensagem mediante orientação do proprietário.
+6. Para distribuição nos EUA, avaliar obrigações estaduais e configurar mensagem de opt-out quando aplicável; preferir todos os estados suportados, atuais e futuros, se adotada essa cobertura.
+7. Para Brasil e demais regiões, avaliar obrigações locais de privacidade; não presumir que UMP ou ausência de formulário equivale à conformidade integral. Não adicionar checkbox de consentimento ao cadastro.
+8. Confirmar no cenário regional aplicável, antes de monetizar, a atualização de consentimento por sessão, apresentação quando exigida, liberação de anúncios somente conforme canRequestAds() e acesso às opções de privacidade quando REQUIRED.
+9. Usar QA debug com unidades oficiais de teste, App ID do publisher para carregar a mensagem configurada, geografia simulada e dispositivo de teste (emulador ou físico registrado). Reset apenas em QA quando necessário. Não forçar geografia nem reset no release. Não repetir banner, recompensa ou demais aceites anteriores.
+Fontes:
+https://support.google.com/admob/answer/10113207
+https://support.google.com/admob/answer/13554116
+https://support.google.com/admob/answer/10860309
+https://developers.google.com/admob/android/next-gen/privacy
+
+### 05.06 — Prontidão AdMob [PENDENTE]
+ANTES DO ENVIO À GOOGLE PLAY:
+- Conferir conta AdMob, verificação e informações de pagamento pelo proprietário, sem compartilhar credenciais.
+- Definir site de desenvolvedor e preparar app-ads.txt na raiz do host elegível, com a linha autorizada copiada do próprio painel AdMob. Não confundir URL da política com URL do site de desenvolvedor. Confirmar acesso público ao arquivo.
+- Informar site de desenvolvedor na ficha Play, sem publicar sem autorização.
+APÓS DISPONIBILIZAÇÃO PÚBLICA NA LOJA:
+- Vincular o aplicativo existente no AdMob à ficha pública com o pacote correto.
+- Verificar app-ads.txt no painel. Desde janeiro de 2025, a verificação é exigida para novos apps nessa modalidade de distribuição.
+- Acompanhar revisão de prontidão, Central de políticas e eventuais limitações de veiculação. A monetização plena depende da verificação e aprovação; não confundir com revisão da Play.
+Fontes:
+https://support.google.com/admob/answer/15948559
+https://support.google.com/admob/answer/9363762
+https://support.google.com/admob/answer/14538460
+https://support.google.com/admob/answer/10564477
+
+### 05.07 — Validação final [PENDENTE]
+- Antes do envio: conferir no AAB final a configuração autorizada, ausência de opções de simulação UMP, manifesto mesclado (incluindo AD_ID se presente), declaração de anúncios, Segurança dos dados e público-alvo conforme o comportamento efetivo e os requisitos Play aplicáveis.
+- Preservar os resultados de CI e aceites físicos anteriores; executar somente verificações direcionadas de pendências, especialmente UMP regional e alterações do binário final.
+- Não clicar em anúncios reais para testar, nem estimular cliques. Não declarar monetização aprovada até obter evidência no painel.
+- Avançar com itens 06–12 de conformidade e portões finais já documentados; não bloquear a preparação da Play por revisão AdMob que depende da ficha pública.
+- Não fazer merge, deploy de produção, ativação de anúncios reais ou submissão/publicação sem autorização específica.
+Fonte:
+https://developers.google.com/admob/android/next-gen/privacy/play-data-disclosure
+
+Status: quatro atividades administrativas/de registro concluídas; três pendentes. Ativação dos IDs, validação regional aplicável e prontidão pós-publicação permanecem pendentes. Próxima ação: 05.05, Privacidade e mensagens.
 
 ## 8. Backlog, não autorização de desenvolvimento
 Banner mais slim, novos formatos AdMob, SSV/mediação, otimizações, telemetria ampliada, escalabilidade, scanner adicional, cobertura ampliada e refatorações não impeditivas. Manter o MVP. Não tratar privacidade/segurança obrigatórias como backlog por conveniência.
