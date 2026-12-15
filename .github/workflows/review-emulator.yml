@@ -2,7 +2,7 @@ name: Review access emulator QA
 on:
   push:
     branches: [qa/play-review-access]
-    paths: [.github/workflows/review-emulator.yml]
+    paths: [.github/workflows/review-emulator.yml, .github/scripts/review-emulator.py]
 permissions:
   contents: read
 jobs:
