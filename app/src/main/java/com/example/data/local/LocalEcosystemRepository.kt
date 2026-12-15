@@ -9,6 +9,7 @@ import com.example.data.security.LocalCryptoVault
 import com.example.data.security.QrFriendsCrypto
 import com.example.domain.ads.AdFormat
 import com.example.domain.config.EconomyRulesConfig
+import com.example.domain.review.ReviewAccessPolicy
 import com.example.domain.fiscal.ExternalFiscalLookupGateway
 import com.example.domain.fiscal.FiscalParseResult
 import com.example.domain.fiscal.LocalOnlyFiscalLookupGateway
@@ -195,6 +196,7 @@ class LocalEcosystemRepository(
   val remoteSyncPhase: StateFlow<RemoteSyncPhase> = _remoteSyncPhase.asStateFlow()
 
   private val syncMutex = Mutex()
+  private val reviewProvisioningMutex = Mutex()
   private val secureRandom = SecureRandom()
   private val backupSnapshotAdapter = moshi.adapter(LocalBackupSnapshot::class.java)
 
@@ -503,9 +505,16 @@ class LocalEcosystemRepository(
     password: String,
     desiredReferralIdRaw: String? = null,
     referredByIdRaw: String? = null,
+    reviewProvisioning: Boolean = false,
   ): AuthActionOutcome = withContext(Dispatchers.IO) {
     val username = normalizeUsername(rawUsername)
     val displayName = rawDisplayName.trim()
+    if (reviewProvisioning && !ReviewAccessPolicy.matches(username, password)) {
+      return@withContext AuthActionOutcome.Failure("Dados de demonstração inválidos.")
+    }
+    if (!reviewProvisioning && username == ReviewAccessPolicy.USERNAME) {
+      return@withContext AuthActionOutcome.Failure("Este nome está reservado para a demonstração. Escolha outro usuário.")
+    }
     if (username.length < EconomyRulesConfig.MIN_USERNAME_LENGTH || !username.all { it.isLetterOrDigit() || it == '.' || it == '_' }) {
       return@withContext AuthActionOutcome.Failure(
         "Informe um nome de usuário válido (mín. ${EconomyRulesConfig.MIN_USERNAME_LENGTH} caracteres: letras, números, '.' ou '_').",
@@ -576,7 +585,7 @@ class LocalEcosystemRepository(
     }
 
     val nowMs = nowEpochMsProvider()
-    val accountId = UUID.randomUUID().toString()
+    val accountId = (if (reviewProvisioning) ReviewAccessPolicy.ACCOUNT_ID_PREFIX else "") + UUID.randomUUID().toString()
     val hashed = cryptoVault.hashPassword(password)
     val memberSince = "Local • ${SimpleDateFormat("MMM yyyy", Locale("pt", "BR")).format(Date(nowMs))}"
     val handle = "@$username"
@@ -679,6 +688,41 @@ class LocalEcosystemRepository(
     }
     return@withContext createdOutcome.copy(message = finalMsg)
   }
+
+  /**
+   * Provision one ordinary isolated test identity per installation, on the first
+   * successful review login. The shared review credentials never unlock any
+   * existing account unless its own stored password matches as usual.
+   */
+  suspend fun loginOrProvisionReviewAccount(username: String, password: String): AuthActionOutcome =
+    withContext(Dispatchers.IO) {
+      if (!ReviewAccessPolicy.matches(username, password)) {
+        return@withContext AuthActionOutcome.Failure("Usuário ou senha inválidos.")
+      }
+      reviewProvisioningMutex.withLock {
+        val existing = database.accountDao().getByUsername(ReviewAccessPolicy.USERNAME)
+        if (existing != null) {
+          return@withLock verifyLoginCredentials(username, password)
+        }
+        var candidate: String? = null
+        repeat(8) {
+          if (candidate == null) {
+            val id = "%08d".format(Locale.US, secureRandom.nextInt(100_000_000))
+            if (database.accountDao().getByReferralId(id) == null &&
+              referralGateway.checkIdAvailability(id) is ReferralIdAvailability.Available) candidate = id
+          }
+        }
+        val availableId = candidate
+          ?: return@withLock AuthActionOutcome.Failure("Não foi possível preparar a demonstração. Verifique sua conexão e tente novamente.", countAsInvalidCredentials = false)
+        registerAccount(
+          rawUsername = ReviewAccessPolicy.USERNAME,
+          rawDisplayName = "Google Play Review",
+          password = password,
+          desiredReferralIdRaw = availableId,
+          reviewProvisioning = true,
+        )
+      }
+    }
 
   suspend fun verifyLoginCredentials(rawUsername: String, password: String): AuthActionOutcome =
     withContext(Dispatchers.IO) {
