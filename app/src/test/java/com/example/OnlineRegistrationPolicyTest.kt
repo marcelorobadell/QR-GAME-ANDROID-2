@@ -12,6 +12,7 @@ import com.example.data.local.*
 import com.example.data.remote.*
 import com.example.data.security.*
 import com.example.domain.referrals.*
+import com.example.domain.review.ReviewAccessPolicy
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.runBlocking
@@ -157,4 +158,55 @@ class OnlineRegistrationPolicyTest {
       assertTrue(r.verifyLoginCredentials("online.test", "SecurePass#123") is AuthActionOutcome.Failure)
     } finally { db.close() }
   }
+  @Test fun reviewLoginProvisionsOnceAndReusesDeviceIdentity() = runBlocking {
+    val db = db()
+    val t = TestTransport().apply { registerMode = "ok" }
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val vault = LocalCryptoVault(InMemoryTestSecretKeyProvider(), moshi)
+    try {
+      val r = repo(db, crypto, vault, t)
+      val first = r.loginOrProvisionReviewAccount(ReviewAccessPolicy.USERNAME, ReviewAccessPolicy.PASSWORD) as AuthActionOutcome.Success
+      assertTrue(first.accountId.startsWith(ReviewAccessPolicy.ACCOUNT_ID_PREFIX))
+      assertEquals(1, db.accountDao().countAccounts())
+      assertEquals(1, t.registrationRequests.size)
+      val second = r.loginOrProvisionReviewAccount(ReviewAccessPolicy.USERNAME, ReviewAccessPolicy.PASSWORD) as AuthActionOutcome.Success
+      assertEquals(first.accountId, second.accountId)
+      assertEquals(1, t.registrationRequests.size)
+      assertTrue(r.loginOrProvisionReviewAccount(ReviewAccessPolicy.USERNAME, "wrong-password") is AuthActionOutcome.Failure)
+      assertTrue(r.registerAccount(ReviewAccessPolicy.USERNAME, "Other", "SomePassword123") is AuthActionOutcome.Failure)
+      assertEquals(1, db.accountDao().countAccounts())
+    } finally { db.close() }
+  }
+
+  @Test fun reviewLoginOnSeparateInstallationsCreatesIndependentAccounts() = runBlocking {
+    val firstDb = db()
+    val secondDb = db()
+    val firstCrypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    val secondCrypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    try {
+      val a = repo(firstDb, firstCrypto, LocalCryptoVault(InMemoryTestSecretKeyProvider(), moshi), TestTransport().apply { registerMode = "ok" })
+      val b = repo(secondDb, secondCrypto, LocalCryptoVault(InMemoryTestSecretKeyProvider(), moshi), TestTransport().apply { registerMode = "ok" })
+      val first = a.loginOrProvisionReviewAccount(ReviewAccessPolicy.USERNAME, ReviewAccessPolicy.PASSWORD) as AuthActionOutcome.Success
+      val second = b.loginOrProvisionReviewAccount(ReviewAccessPolicy.USERNAME, ReviewAccessPolicy.PASSWORD) as AuthActionOutcome.Success
+      assertNotEquals(first.accountId, second.accountId)
+      val accountA = requireNotNull(firstDb.accountDao().getById(first.accountId))
+      val accountB = requireNotNull(secondDb.accountDao().getById(second.accountId))
+      assertNotEquals(accountA.remotePublicKeyBase64, accountB.remotePublicKeyBase64)
+      assertNull(firstDb.accountDao().getById(second.accountId))
+      assertNull(secondDb.accountDao().getById(first.accountId))
+    } finally { firstDb.close(); secondDb.close() }
+  }
+
+  @Test fun reviewLoginOfflineCreatesNoAccount() = runBlocking {
+    val db = db()
+    val t = TestTransport().apply { availabilityOffline = true }
+    val crypto = QrFriendsCrypto(InMemoryTestEcdsaKeyProvider())
+    try {
+      val r = repo(db, crypto, LocalCryptoVault(InMemoryTestSecretKeyProvider(), moshi), t)
+      assertTrue(r.loginOrProvisionReviewAccount(ReviewAccessPolicy.USERNAME, ReviewAccessPolicy.PASSWORD) is AuthActionOutcome.Failure)
+      assertEquals(0, db.accountDao().countAccounts())
+      assertTrue(t.registrationRequests.isEmpty())
+    } finally { db.close() }
+  }
+
 }
