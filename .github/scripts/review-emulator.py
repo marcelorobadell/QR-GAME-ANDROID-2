@@ -47,19 +47,19 @@ def wait_for(value, label, timeout=150):
     while time.monotonic() < deadline:
         root = snapshot(label)
         launcher = find(root, "Pixel Launcher isn't responding")
-        if launcher:
+        if launcher is not None:
             close = find(root, "Close app", exact=True)
-            if close:
+            if close is not None:
                 click(close)
                 time.sleep(3)
                 continue
         consent = find(root, "Do not consent", exact=True)
-        if consent:
+        if consent is not None:
             click(consent)
             time.sleep(5)
             continue
         target = find(root, value, exact=True)
-        if target:
+        if target is not None:
             return root, target
         if counter % 3 == 2:
             adb("shell", "input", "swipe", "160", "510", "160", "190", "450")
