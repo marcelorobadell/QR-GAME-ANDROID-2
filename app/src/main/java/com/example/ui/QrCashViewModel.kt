@@ -388,6 +388,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
       when (outcome) {
         is AuthActionOutcome.Success -> {
           localAuthStore.setAuthenticatedSession(outcome.accountId)
+          _hasRegisteredAccount.value = true
           _feedbackMessage.value = outcome.message
           triggerBackgroundReferralSync(force = true)
         }
