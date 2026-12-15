@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 os.makedirs("qa-review", exist_ok=True)
 
 def adb(*args, check=True):
-    return subprocess.run(["adb", *args], text=True, capture_output=True, check=check).stdout
+    return subprocess.run(["adb", *args], text=True, capture_output=True, check=check, timeout=45).stdout
 
 def snapshot(label):
     adb("shell", "uiautomator", "dump", "/sdcard/review.xml", check=False)
@@ -80,6 +80,11 @@ try:
         raise RuntimeError("Expected two login fields; found " + str(len(fields)))
     click(fields[0])
     adb("shell", "input", "text", "play.review")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    root = snapshot("auth-username")
+    fields = [n for n in root.iter() if n.get("class") == "android.widget.EditText"] if root is not None else []
+    if len(fields) != 2:
+        raise RuntimeError("Login fields unavailable after username entry")
     click(fields[1])
     adb("shell", "input", "text", "ReviewDemo2026!")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
