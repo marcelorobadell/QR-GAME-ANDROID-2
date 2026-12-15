@@ -1,0 +1,41 @@
+name: Verify release bundle
+on:
+  push:
+    branches: [qa/security-hardening-20261214]
+    paths: [.github/workflows/verify-release-aab.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;36.0.0 platform-tools'
+      - uses: actions/download-artifact@v4
+        with:
+          name: qr-cash-game-intermediate-aab
+          github-token: ${{ github.token }}
+          run-id: 49610386358
+          path: bundle
+      - name: Verify bundle and generated APK
+        run: |
+          set -euo pipefail
+          curl -fsSL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          java -jar bundletool.jar validate --bundle=bundle/app-release.aab
+          java -jar bundletool.jar dump config --bundle=bundle/app-release.aab | tee bundle-config.txt
+          grep -q PAGE_ALIGNMENT_16K bundle-config.txt
+          java -jar bundletool.jar dump manifest --bundle=bundle/app-release.aab --module=base > manifest.xml
+          grep -q 'com.aistudio.qrcashgame.xkqzpm' manifest.xml
+          grep -q 'ca-app-pub-6870241712967285~8330237849' manifest.xml
+          java -jar bundletool.jar build-apks --bundle=bundle/app-release.aab --output=generated.apks --mode=universal
+          unzip -p generated.apks universal.apk > universal.apk
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 universal.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging universal.apk | head -30
