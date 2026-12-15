@@ -21,6 +21,7 @@ import com.example.di.AppContainer
 import com.example.domain.ads.AdFormat
 import com.example.domain.ads.AdMobModuleState
 import com.example.domain.ads.AdRewardOutcome
+import com.example.domain.ads.RealAdMobRuntime
 import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.FiscalReceipt
 import com.example.domain.model.ThemeMode
@@ -599,20 +600,32 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {
-        adMobCoordinator.updateSdkConsent(false, false)
+        adMobCoordinator.updateSdkConsent(false, adMobCoordinator.state.value.privacyOptionsRequired)
       }
     }
   }
 
   fun reviewAdsPrivacy(activity: Activity) {
-    if (adsConsentJob?.isActive == true || rewardedAdJob?.isActive == true) return
+    if (!adMobCoordinator.state.value.privacyOptionsRequired) {
+      _feedbackMessage.value = "As opções de privacidade dos anúncios não são exigidas neste momento."
+      return
+    }
+    if (adsConsentJob?.isActive == true || rewardedAdJob?.isActive == true) {
+      _feedbackMessage.value = "Aguarde a operação de publicidade atual."
+      return
+    }
     adsConsentJob = launchSafe {
       val wasRequired = adMobCoordinator.state.value.privacyOptionsRequired
       adMobCoordinator.updateSdkConsent(false, wasRequired)
       try {
         val status = adMobRuntime.showPrivacyOptions(activity)
         adMobCoordinator.updateSdkConsent(status.ready, status.privacyOptionsRequired)
-        if (!status.ready) _feedbackMessage.value = "Publicidade indisponível no momento. O aplicativo continua funcionando."
+        _feedbackMessage.value = when (status.privacyReview) {
+          RealAdMobRuntime.PrivacyReview.COMPLETED -> "Preferências de publicidade atualizadas."
+          RealAdMobRuntime.PrivacyReview.NOT_REQUIRED -> "As opções de privacidade dos anúncios não são exigidas neste momento."
+          RealAdMobRuntime.PrivacyReview.FAILED -> "Não foi possível abrir as opções de privacidade. Tente novamente."
+          null -> if (!status.ready) "Publicidade indisponível no momento." else null
+        }
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {

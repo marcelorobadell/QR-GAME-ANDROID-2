@@ -79,6 +79,25 @@ class AdMobAndRewardsStoreTest {
     assertFalse(coordinator.state.value.canLoadAds)
   }
 
+  @Test
+  fun `privacy entry requirement is independent of ad readiness`() {
+    val coordinator = AdMobCoordinator()
+    coordinator.configureMvp(AdEnvironment.TEST_DEVELOPMENT, AdFormat.BANNER.officialTestUnitId, AdFormat.REWARDED.officialTestUnitId)
+    assertFalse(coordinator.state.value.privacyOptionsRequired)
+    coordinator.updateSdkConsent(true, false)
+    assertTrue(coordinator.state.value.canLoadAds)
+    assertFalse(coordinator.state.value.privacyOptionsRequired)
+    coordinator.updateSdkConsent(false, true)
+    assertFalse(coordinator.state.value.canLoadAds)
+    assertTrue(coordinator.state.value.privacyOptionsRequired)
+    coordinator.updateSdkConsent(true, true)
+    assertTrue(coordinator.state.value.canLoadAds)
+    assertTrue(coordinator.state.value.privacyOptionsRequired)
+    coordinator.updateSdkConsent(false, false)
+    assertFalse(coordinator.state.value.canLoadAds)
+    assertFalse(coordinator.state.value.privacyOptionsRequired)
+  }
+
   @Test(expected = IllegalArgumentException::class)
   fun `ad format config strictly forbids non-QR-XP reward units`() {
     AdFormatConfig(

@@ -15,6 +15,8 @@ import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAd
 import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAdEventCallback
 import com.google.android.ump.ConsentInformation
+import com.google.android.ump.ConsentDebugSettings
+import android.util.Log
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
 import kotlinx.coroutines.CancellationException
@@ -35,8 +37,32 @@ class RealAdMobRuntime(context: Context) {
   private var initialization: CompletableDeferred<Boolean>? = null
   private var consentChecked = false
   private var consentAllowed = false
+  private var debugResetApplied = false
 
-  data class Status(val ready: Boolean, val privacyOptionsRequired: Boolean)
+  enum class PrivacyReview { COMPLETED, NOT_REQUIRED, FAILED }
+  data class Status(
+    val ready: Boolean,
+    val privacyOptionsRequired: Boolean,
+    val privacyReview: PrivacyReview? = null,
+  )
+
+  // Official UMP debug mechanism. Never activated by a release build.
+  private fun consentParameters(): ConsentRequestParameters {
+    val params = ConsentRequestParameters.Builder()
+    if (BuildConfig.DEBUG && BuildConfig.UMP_TEST_EEA) {
+      val debug = ConsentDebugSettings.Builder(appContext)
+        .setDebugGeography(ConsentDebugSettings.DebugGeography.DEBUG_GEOGRAPHY_EEA)
+      if (BuildConfig.UMP_TEST_DEVICE_HASH.isNotBlank()) {
+        debug.addTestDeviceHashedId(BuildConfig.UMP_TEST_DEVICE_HASH)
+      }
+      params.setConsentDebugSettings(debug.build())
+      if (BuildConfig.UMP_TEST_RESET && !debugResetApplied) {
+        consent.reset()
+        debugResetApplied = true
+      }
+    }
+    return params.build()
+  }
   private fun privacyRequired() =
     consent.privacyOptionsRequirementStatus == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
 
@@ -49,40 +75,56 @@ class RealAdMobRuntime(context: Context) {
           val updated = withTimeoutOrNull(30_000L) {
             suspendCancellableCoroutine<Boolean> { cont ->
               consent.requestConsentInfoUpdate(
-                activity, ConsentRequestParameters.Builder().build(),
+                activity, consentParameters(),
                 { if (cont.isActive) cont.resume(true) },
-                { if (cont.isActive) cont.resume(false) },
+                { error ->
+                  if (BuildConfig.DEBUG) Log.w("QrUmp", "Consent update error code=${error.errorCode}")
+                  if (cont.isActive) cont.resume(false)
+                },
               )
             }
           } == true
           if (!updated || !activity.isUsableForAds()) return@withLock Status(false, privacyRequired())
           val completed = suspendCancellableCoroutine<Boolean> { cont ->
             UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { error ->
+              if (BuildConfig.DEBUG && error != null) Log.w("QrUmp", "Consent form error code=${error.errorCode}")
               if (cont.isActive) cont.resume(error == null)
             }
           }
           consentChecked = completed
           consentAllowed = completed && consent.canRequestAds()
         }
-        Status(consentAllowed && consent.canRequestAds() && initializeIfAllowed(), privacyRequired())
+        val status = Status(consentAllowed && consent.canRequestAds() && initializeIfAllowed(), privacyRequired())
+        if (BuildConfig.DEBUG) Log.i("QrUmp", "Consent status=${consent.consentStatus}; privacy requirement=${consent.privacyOptionsRequirementStatus}; canRequestAds=${consent.canRequestAds()}; ready=${status.ready}")
+        status
       }
     }
 
   suspend fun showPrivacyOptions(activity: Activity): Status =
     withContext(Dispatchers.Main.immediate) {
-      if (!BuildConfig.ADMOB_ENABLED) return@withContext Status(false, false)
-      if (!privacyRequired()) return@withContext refreshConsent(activity, force = true)
       consentMutex.withLock {
+        if (!BuildConfig.ADMOB_ENABLED || !privacyRequired()) {
+          // A stale click is not a reason to collect consent again.
+          return@withLock Status(
+            BuildConfig.ADMOB_ENABLED && consentAllowed && consent.canRequestAds() && initializeIfAllowed(),
+            false, PrivacyReview.NOT_REQUIRED,
+          )
+        }
         consentAllowed = false
-        if (!activity.isUsableForAds()) return@withLock Status(false, privacyRequired())
+        if (!activity.isUsableForAds()) return@withLock Status(false, true, PrivacyReview.FAILED)
         val completed = suspendCancellableCoroutine<Boolean> { cont ->
           UserMessagingPlatform.showPrivacyOptionsForm(activity) { error ->
+            if (BuildConfig.DEBUG && error != null) Log.w("QrUmp", "Privacy options error code=${error.errorCode}")
             if (cont.isActive) cont.resume(error == null)
           }
         }
         consentChecked = completed
         consentAllowed = completed && consent.canRequestAds()
-        Status(consentAllowed && initializeIfAllowed(), privacyRequired())
+        Status(
+          consentAllowed && initializeIfAllowed(),
+          privacyRequired(),
+          if (completed) PrivacyReview.COMPLETED else PrivacyReview.FAILED,
+        )
       }
     }
 

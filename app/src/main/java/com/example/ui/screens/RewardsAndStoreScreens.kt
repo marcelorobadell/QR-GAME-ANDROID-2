@@ -147,7 +147,7 @@ fun RewardsScreen(
       }
 
       // UMP Privacy Consent Gate (Phase 10 AdMob compliance)
-      if (rewardedConfig?.enabled == true && (!adMobState.canLoadAds || adMobState.privacyOptionsRequired)) {
+      if (rewardedConfig?.enabled == true && adMobState.privacyOptionsRequired) {
         item {
           GlassVaultSurface(
             accentColor = colors.goldPrimary,

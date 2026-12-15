@@ -15,6 +15,16 @@ val qrFriendsStaging = providers.gradleProperty("qrFriendsStaging").orNull == "t
 val admobTestApp = "ca-app-pub-3940256099942544~3347511713"
 val admobTestBanner = "ca-app-pub-3940256099942544/9214589741"
 val admobTestRewarded = "ca-app-pub-3940256099942544/5224354917"
+
+// Optional UMP QA only: emulator or SDK-registered physical test device.
+// Test ad unit IDs stay fixed even if a publisher app ID is used for a configured privacy message.
+val umpTestEea = providers.gradleProperty("umpTestEea").orNull == "true"
+val umpTestReset = umpTestEea && providers.gradleProperty("umpTestReset").orNull == "true"
+val umpTestDeviceHash = providers.gradleProperty("umpTestDeviceHash").orElse("").get().trim()
+require(umpTestDeviceHash.isEmpty() || Regex("[A-Fa-f0-9]{32}").matches(umpTestDeviceHash)) { "Invalid UMP test device hash" }
+val umpTestAppId = providers.gradleProperty("umpTestAppId").orElse("").get().trim()
+require(umpTestAppId.isEmpty() || Regex("ca-app-pub-[0-9]{16}~[0-9]{10}").matches(umpTestAppId)) { "Invalid UMP test app ID" }
+val debugAdmobApp = if (umpTestEea && umpTestAppId.isNotEmpty()) umpTestAppId else admobTestApp
 val admobApp = providers.gradleProperty("admobAppId").orElse("").get().trim()
 val admobBanner = providers.gradleProperty("admobBannerId").orElse("").get().trim()
 val admobRewarded = providers.gradleProperty("admobRewardedId").orElse("").get().trim()
@@ -60,6 +70,9 @@ android {
     release {
       buildConfigField("boolean", "QR_FRIENDS_STAGING", "false")
       buildConfigField("boolean", "ADMOB_ENABLED", liveAdsConfigured.toString())
+      buildConfigField("boolean", "UMP_TEST_EEA", "false")
+      buildConfigField("boolean", "UMP_TEST_RESET", "false")
+      buildConfigField("String", "UMP_TEST_DEVICE_HASH", "\"\"")
       val safeAppId = if (liveAdsConfigured) admobApp else admobTestApp
       manifestPlaceholders["admobAppId"] = safeAppId
       buildConfigField("String", "ADMOB_APP_ID", "\"$safeAppId\"")
@@ -75,8 +88,11 @@ android {
     debug {
       buildConfigField("boolean", "QR_FRIENDS_STAGING", qrFriendsStaging.toString())
       buildConfigField("boolean", "ADMOB_ENABLED", "true")
-      manifestPlaceholders["admobAppId"] = admobTestApp
-      buildConfigField("String", "ADMOB_APP_ID", "\"$admobTestApp\"")
+      buildConfigField("boolean", "UMP_TEST_EEA", umpTestEea.toString())
+      buildConfigField("boolean", "UMP_TEST_RESET", umpTestReset.toString())
+      buildConfigField("String", "UMP_TEST_DEVICE_HASH", "\"$umpTestDeviceHash\"")
+      manifestPlaceholders["admobAppId"] = debugAdmobApp
+      buildConfigField("String", "ADMOB_APP_ID", "\"$debugAdmobApp\"")
       buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobTestBanner\"")
       buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobTestRewarded\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
