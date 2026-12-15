@@ -26,14 +26,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/unsigned.gradle" <<'EOF'
-          gradle.projectsEvaluated {
-            def app = gradle.rootProject.findProject(':app')
-            app.android.buildTypes.release.signingConfig = null
-          }
-          EOF
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/temporary.jks" -storepass temporary-ci -keypass temporary-ci -alias upload -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Temporary CI, O=Test"
+          export KEYSTORE_PATH="$RUNNER_TEMP/temporary.jks"
+          export STORE_PASSWORD=temporary-ci
+          export KEY_PASSWORD=temporary-ci
           chmod +x gradlew
-          ./gradlew -I "$RUNNER_TEMP/unsigned.gradle" :app:bundleRelease --stacktrace
+          ./gradlew :app:bundleRelease --stacktrace
       - name: Upload unsigned bundle
         uses: actions/upload-artifact@v4
         with:
