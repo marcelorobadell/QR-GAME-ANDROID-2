@@ -54,7 +54,7 @@ Classificação histórica: seis aprovados, dois pendentes após Live; 07 poster
 | 02 Canal externo de exclusão | Disponibilizado e documentado | Monitorar e-mail, atender solicitações e garantir exclusão real; preencher campo na Play Console |
 | 03 Exclusão integral em produção | Adiado para fase final por decisão expressa | Promover Worker homologado sob autorização, preparar configuração segura e confirmar operação |
 | 04 Registro remoto | Mudança para privado dispensada por decisão registrada do proprietário em docs/01 e docs/11 | Registro continua público. Risco de exposição de IDs/chaves públicas/vínculos e cópias históricas permanece; não confundir decisão com conformidade LGPD/Google. Avaliar se proteção e base legal efetivas são suficientes antes do lançamento. Não alterar visibilidade sem nova autorização. |
-| 05 AdMob definitivo | Pendente de configuração | Conferir existência do app no painel, IDs e mensagens de privacidade aplicáveis; ver seção 7 |
+| 05 AdMob definitivo | Configuração em andamento | Cadastro e IDs registrados; confirmar recompensa, mensagens de privacidade, prontidão/revisão e autorização de ativação; ver seção 7 |
 | 06 Segurança dos dados | Pendente de preenchimento | Declarar fluxos reais, inclusive SDK, compartilhamento/publicidade, identificadores e dados de diagnóstico; não afirmar que tudo fica no aparelho |
 | 07 Anúncios e AD_ID | Pendente | Declarar conforme build final e manifesto mesclado |
 | 08 Público-alvo e classificação | Pendente | Definir no painel, considerar regras Families quando aplicáveis |
@@ -77,8 +77,12 @@ Na fase final: conferir configuração de produção (incluindo modo, pepper est
 
 ## 7. Ponto exato de retomada
 **Próxima atividade: 05 — Configuração definitiva do Google AdMob.**
-1. Confirmar se QR Cash Game já está cadastrado em https://admob.google.com/ e vinculado ao pacote com.aistudio.qrcashgame.xkqzpm.
-2. Obter os três identificadores públicos (App ID, bloco banner e bloco rewarded). Gradle: admobAppId, admobBannerId, admobRewardedId. Não pedir token, senha ou chave privada. Preservar unidades de teste no debug e desabilitar tráfego real até autorização.
+1. Cadastro do QR Cash Game (Android) no AdMob confirmado por captura do proprietário em 14/12/2026; painel indica `Requer revisão`. Vinculação à loja/pacote definitivo ainda não comprovada.
+2. Identificadores públicos informados pelo proprietário e conferidos sintaticamente; mesmo publisher, blocos distintos. Registro de configuração de lançamento em 15/12/2026, sem ativação:
+   - `admobAppId=ca-app-pub-6870241712967285~8330237849`
+   - `admobBannerId=ca-app-pub-6870241712967285/5451270556`
+   - `admobRewardedId=ca-app-pub-6870241712967285/8341332784`
+   - O `app/build.gradle.kts` já aceita essas propriedades via `-P` no Gradle e mantém IDs de teste no debug. Como a presença dos três IDs válidos habilita anúncios no release, manter os valores somente neste registro até autorização específica de ativação; não adicionar a `gradle.properties` nem injetar no CI neste momento. Nenhum build adicional necessário para registrar os IDs. A configuração efetiva do AAB fica condicionada à autorização de anúncios reais. Não solicitar credenciais.
 3. Configurar recompensa 80 QR-XP, mensagens de privacidade aplicáveis e requisitos de prontidão do AdMob, incluindo app-ads.txt quando exigido pelo painel; validar UMP somente onde necessário. Não gerar APK adicional sem motivo técnico.
 4. Prosseguir com itens 06–12 de conformidade, depois com portões finais adiados (Worker, exclusão efetiva, assinatura/AAB e envio). Não iniciar deploy nem publicação sem autorização.
 
