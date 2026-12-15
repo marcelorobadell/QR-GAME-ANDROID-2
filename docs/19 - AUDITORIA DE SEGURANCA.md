@@ -100,3 +100,72 @@ Baseline examinada: `7c21b46044cb6f6e75888c32971e61ba0a7be48f`. Comparação com
 
 ### Consolidado atualizado
 17 itens avaliados; 12 com veredito conclusivo (1 aprovado: 01.15; 11 reprovados: 01.01–01.10 e 01.17); 5 pendentes: 01.11–01.14 e 01.16; 0 classificados exclusivamente como validação física necessária neste momento. O item 01.10 exige reteste físico após correção. São 10 achados técnicos registrados, sendo 4 de prioridade alta e 6 de média (priorização preliminar), sem somar o encerramento reprovado como vulnerabilidade. Não equivalem a 17 testes dinâmicos concluídos. Etapa 01 NÃO HOMOLOGADA, risco residual alto. Aguardar autorização específica de correções; não avançar para etapa 02. Documentação atualizada conforme protocolo, preservando histórico.
+
+
+## 14/12/2026 — Implementação autorizada das correções em branch isolada
+
+Branch `qa/security-hardening-20261214`, [PR #1](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/pull/1), rascunho; base main `61648a8eae8a071d4a263c7186346ae71f283c65`. Código candidato `c584e11f8d0d0108478adb1b114d5ecd291b295a`. Autorização do proprietário: corrigir os itens reprovados da etapa 01. A main e a infraestrutura de produção não foram alteradas. Sem merge ou publicação. Histórico anterior permanece válido para main.
+
+| Item original | Implementação candidata | Situação |
+|---|---|---|
+| 01.01 / SEC-001 | Reconciliar totais e cadeia de transições do ledger desde zero, rejeitar duplicidades e verificar correspondência de notas, conversões, anúncios e titularidade de eventos. Recusar antes de alterações no banco; bloquear operações com carteira sem HMAC válido. | Aplicado em branch; requer CI e teste de backup legado. Consistência interna não autentica economicamente um ledger integralmente fabricado em ambiente local. |
+| 01.02 / SEC-002 | INSERT ABORT nas coleções restauradas com chaves globais, atualização da conta sem REPLACE, verificações de titularidade e alias, exclusão de indicações por proprietário, rollback transacional; chave portátil instalada depois das operações SQL. | Aplicado em branch; regressão de colisão incluída. |
+| 01.03 / SEC-003 | Removida recuperação HMAC por exclusão da chave e fallback SHA sem segredo. Verificação falha de modo fechado, mutações e exportação exigem carteira autenticada. | Aplicado em branch; teste de indisponibilidade do provedor incluído. Carteiras legadas sem HMAC válido exigem recuperação explícita, sem reassinar cegamente. |
+| 01.04 / SEC-004 | Exigir authenticated booleano verdadeiro e ID exato, rotated booleano e ID exato; sync exige ID exato. Redirecionamento HTTP automático desativado. | Aplicado em branch; mocks negativos incluídos. |
+| 01.05 / SEC-005 | Envelope até 16 MiB, payload até 11 MiB, leitura limitada, salt de 16 bytes, IV de 12 bytes, tag GCM, KDF e SHA validados antes de derivação. | Aplicado em branch; testes negativos incluídos. Limites escolhidos tecnicamente, validar backups grandes legítimos. |
+| 01.06 / SEC-006 | 600.000 iterações em novos hashes/backups; aceitar 120.000–600.000 em legado, atualização do hash após autenticação correta, limites de salt/hash. | Aplicado em branch; teste de senha legada incluído; medir em Android API 24–36. |
+| 01.07 / SEC-007 | allowBackup=false, exclusão de domínios em backup/transferência, cleartext desabilitado; backup manual permanece. | Aplicado em branch; validar manifesto mesclado e transferência. |
+| 01.08 / SEC-008 | Restringir alias à conta; impedir substituição de identidade divergente na instalação que já conhece chave pública; exigir 12 caracteres em backup portátil; aviso explícito sobre cópias e rotação. | Mitigação parcial. Portabilidade homologada foi preservada deliberadamente. Revogação entre instalações e restauração de backup obsoleto em novo dispositivo dependem da validação efetiva do Worker; não é possível impedir cópia da mesma identidade enquanto a portabilidade offline for requisito. |
+| 01.09 / SEC-009 | Criptografar chave fiscal AES-GCM em repouso em novos registros e migrar registros legados válidos quando a conta é observada; conferir hash ao revelar; backup manual exporta o conteúdo sob envelope criptografado. | Mitigação parcial. Registro remoto público, retenção/exclusão e revisão do Worker ainda precisam de decisão e validação. Não modificar registros reais. |
+| 01.10 | Declarar USE_BIOMETRIC/USE_FINGERPRINT compatível, exigir biometria habilitada e ausência de lockout para callback de sucesso. | Aplicado em branch; reteste físico após build compatível. |
+| 01.17 | Homologação final. | Não homologado: depende dos 17 itens. |
+
+Cinco novos métodos de teste em SecurityHardeningTest.kt (HMAC sem fallback; limites KDF/envelope; compatibilidade de senha legada; autenticação remota incompleta/divergente; restauração inconsistente e colisão entre contas com preservação do registro e roundtrip). Ajuste no teste existente da expectativa de 120.000 para 600.000 iterações. Nenhum teste anterior removido. CI do PR solicitado por abertura/atualização, verificar run do SHA candidato; não declarar testes novos aprovados sem logs e relatório do artefato. O 64/64 anterior é da baseline, não deste candidato.
+
+Riscos: rejeição de backups historicamente inconsistentes; desempenho do KDF em Android antigo; perda de capacidade de leitura de chave fiscal se Keystore inacessível; migração deve preservar dados, sem reset/desinstalação; restauração manual permanece. Chave de assinatura/applicationId e economia virtual não alterados. Itens 01.11–01.14 e 01.16 ainda abertos. Sem autorização para tocar produção, alterar Worker ou revogar credenciais de usuários reais. Etapa 01 NÃO HOMOLOGADA. Não avançar para etapa 02.
+
+
+## 14/12/2026 — Validação automatizada do candidato e autorização de continuidade
+
+Autorização expressa do proprietário: aplicar todas as correções necessárias até preparação para homologação do AAB e envio à Play Store, condicionada à documentação de absolutamente todas as alterações no repositório remoto. Não equivale a autorização para publicar, mudar produção ou revogar identidades reais. Preservar assinatura, dados e funcionalidades.
+
+Candidato `309ea84a1c36e0c2e2dca68eee81247d4e87d400` (branch `qa/security-hardening-20261214`, PR #1). CI [49311619615](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49311619615) concluído com sucesso; job 151730425270. Relatório HTML original do Gradle baixado (artefato 16764431739): **69 testes, 0 falhas, 0 ignorados, 11 suítes**, incluindo 5/5 de SecurityHardeningTest. APK debug (artefato 16765650393) extraído, tamanho 23.226.949 bytes, SHA-256 `5e387c8e9e4edd0460c9d92b73c9d8cc3a10f9fb644d4f76d11afe5cdfd709cd`. Assinatura v2 validada no CI; certificado SHA-256 `d8c4b031f913a15289ba50223723052ea26a20bbae347792643bd4efa22d65ef`. **Chave debug descartável de CI** (aviso explícito no log): não garante atualização da instalação existente; não recomendar desinstalação nem perda de dados. A assinatura/configuração do código não foi alterada. Main continua em 61648a8. Não houve merge.
+
+Correções 01.01–01.07 e 01.10 compiladas e suíte automatizada verde; não declarar homologação integral dos itens só pelo CI. Reteste físico de biometria, proteção de backup e compatibilidade com dados existentes continuam necessários. 01.08 e 01.09 permanecem parcialmente mitigados; 01.11–01.14 e 01.16 ainda exigem revisão complementar. 01.17 não homologado. Próximo trabalho: tratar pendências de segurança e assinatura compatível, depois demais requisitos de conformidade e release sob autorização registrada. Nenhum AAB release gerado nesta rodada.
+
+## Estado atualizado QA — 14/12/2026
+Tabelas anteriores são histórico. Referência e371f69b32ec6835585cae679867207099df88df, run [49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873) e job 151811669035 confirmam sucesso suíte, build e assinatura; artefatos 16781081365 e 16778928194. Teste de isolamento de exclusão adicional em SecurityHardeningTest.kt:128. Relatório original posteriormente recuperado: 70/70 aprovados, incluindo seis SecurityHardeningTest; não equivale à homologação dos 17 itens. 01.01–07 corrigidos e CI verde; 01.08/09 mitigação parcial; 01.10 corrigido no manifesto, biometria física sem comprovação; 01.11–14/16 parcialmente abertos; 01.15 aprovado na baseline, analisar impacto; 01.17 não homologado. 02.02 exclusão integral reprovada, não repetir antes de correção remota. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+## Relatório original recuperado — 14/12/2026
+[Run 49334282873](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873), código e371f69b32ec6835585cae679867207099df88df, job 151811669035, [artefato 16781081365](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49334282873/artifacts/16781081365). ZIP original baixado e SHA-256 conferido com digest da API: 59c028bdad1a35a24465b1e4823c2f0018d961abc73650f67ef6341bb8e050e6. Gradle 9.3.1, tarefa :app:testDebugUnitTest. Índice geral e cada uma das 70 linhas individuais verificados: **70 aprovados, 0 falhas, 0 ignorados**, 11 suítes. Nenhum teste novo executado.
+
+| Suíte | Aprovados |
+|---|---:|
+| AdMobAndRewardsStoreTest | 4 |
+| EconomyGamificationAndFriendsTest | 4 |
+| EconomyMathTest | 6 |
+| ExampleRobolectricTest | 1 |
+| ExampleUnitTest | 1 |
+| LocalFirstArchitectureTest | 7 |
+| NfeQrParserAndFiscalScanTest | 4 |
+| QrFriendsIntegrationTest | 27 |
+| QrXpAndTechFoundationTest | 5 |
+| SecurityHardeningTest | 6 |
+| StartupMigrationAndCrashAuditTest | 5 |
+| **Total** | **70** |
+
+Os seis casos de SecurityHardeningTest, todos APROVADO — VÁLIDO para o código e371f69 e ambiente CI:
+- backupRejectsUnbalancedLedgerAndCrossAccountCollisionWithoutOverwrite
+- hmacFailureNeverFallsBackOrDeletesKey
+- invalidBackupKdfAndOversizedInputRejected
+- legacyPasswordKdfStillVerifies
+- localAccountDeletionRemovesOwnedRecordsAndKeysWithoutTouchingOtherAccount
+- remoteAuthenticationRequiresExplicitBooleanAndMatchingId
+
+Cobertura adicional verificada no relatório: 27 casos QR Friends abrangem IDs, assinaturas, clock skew, registro, sync, idempotência, rotação, migração, backup legado e portátil, compatibilidade API 24 simulada, UI, busca de segredos, recompensas, falhas de paginação e de transação. Startup cobre inicialização, migração, persistência de cadastro/login/scan/conversão/loja, sessão/autolock e overflow; demais suítes cobrem matemática, cofre, parsing estrutural, configuração econômica e Ads staging. Cada resultado pertence à suíte automatizada; não equivale a teste em dispositivo físico, rede real, SDK Ads real ou Worker implantado. Os 17 itens da revisão de segurança não são os 70 métodos do Gradle. Exclusão local automatizada aprovada não altera reprovação histórica de exclusão integral 02.02. Não repetir suíte pela mudança exclusivamente documental; revalidar somente mediante impacto comprovado ou exigência formal.
+
+## Evidência complementar do Worker — 14/12/2026
+ZIP original QR-Game-Cloudflare-Worker-v1.3.0.zip recebido e conferido: worker.js, API.md, ANDROID_INTEGRATION.md, TEST_PLAN.md, REPORT.md. O relatório identifica v1.2.0 como implantada na data da consulta e descreve configuração; fonte v1.3.0 candidata confirma novo endpoint e impedimentos já auditados. Testes T01–T20: NÃO EXECUTADOS (0/20 executados, sem aprovações nem reprovações). Não inclui fonte v1.2.0, arquivo Wrangler ou comprovação atual independente de deploy/REGISTRY_PATH efetivo. Consulta pública GET / indisponível. Não solicitar novamente estes cinco arquivos nem testes repetidos. Naquela etapa faltava a fonte v1.2.0, recebida e confrontada posteriormente conforme registro abaixo. Ver inventário, hashes e análise no documento de auditoria do Worker. Nenhum código ou infraestrutura alterado.
+
+## Fonte v1.2.0 recebida e confrontada — 14/12/2026
+O proprietário forneceu o worker.js integral da versão que identifica como implantada (qr-game-api, v1.2.0, schema 2), mais os nomes dos bindings e caminho padrão. Confronto estático concluído; não solicitar novamente os arquivos Worker. REPORT.md e código concordam quanto à versão, escopo e ausência de exclusão remota. Achados W12-01–08 registrados em [auditoria do Worker](publicacao/AUDITORIA-WORKER-1.3.0.md): health em envelope versus raiz no Android, idempotência somente no cadastro e lacunas de cache, replay/rate limit, concorrência, limites de corpo, paginação e privacidade. 01.11 auditado estaticamente com achados abertos; 01.12 parcialmente protegido, não homologado. 02.02 continua reprovado integral; v1.3.0 candidata com 0/20 testes executados. Nenhum novo teste. Configuração efetiva e deployment não verificados independentemente; valores secretos não necessários. A documentação descreve o estado conhecido e as limitações; não equivale a certificação de segurança nem autorização de deploy.

@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import com.example.BuildConfig
 import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
@@ -312,7 +313,7 @@ object DatabaseProvider {
       instance ?: Room.databaseBuilder(
         context.applicationContext,
         QrCashDatabase::class.java,
-        "qr_cash_game_cache.db",
+        if (BuildConfig.QR_FRIENDS_STAGING) "qr_cash_game_staging.db" else "qr_cash_game_cache.db",
       )
         .addMigrations(
           QrCashDatabase.MIGRATION_1_2,

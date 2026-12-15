@@ -39,7 +39,7 @@ class LocalFirstArchitectureTest {
     assertNotEquals(hashA.saltBase64, hashB.saltBase64)
     assertNotEquals(hashA.hashBase64, hashB.hashBase64)
     assertEquals("PBKDF2WithHmacSHA256", hashA.algorithm)
-    assertEquals(120_000, hashA.iterations)
+    assertEquals(600_000, hashA.iterations)
 
     assertTrue(vault.verifyPassword("SenhaForte#2026", hashA.saltBase64, hashA.hashBase64, hashA.iterations))
     assertFalse(vault.verifyPassword("SenhaErrada#2026", hashA.saltBase64, hashA.hashBase64, hashA.iterations))

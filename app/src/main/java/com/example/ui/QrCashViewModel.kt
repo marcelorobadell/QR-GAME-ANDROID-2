@@ -1,8 +1,11 @@
 package com.example.ui
 
 import android.app.Application
+import android.app.Activity
+import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AccountDeletionOutcome
 import com.example.data.local.AuthActionOutcome
 import com.example.data.local.BackupOperationOutcome
 import com.example.data.local.FiscalScanOutcome
@@ -18,6 +21,7 @@ import com.example.di.AppContainer
 import com.example.domain.ads.AdFormat
 import com.example.domain.ads.AdMobModuleState
 import com.example.domain.ads.AdRewardOutcome
+import com.example.domain.ads.RealAdMobRuntime
 import com.example.domain.config.EconomyRulesConfig
 import com.example.domain.model.FiscalReceipt
 import com.example.domain.model.ThemeMode
@@ -61,7 +65,13 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   private val localAuthStore = container.localAuthStore
   private val repository = container.ecosystemRepository
   private val adMobCoordinator = container.adMobCoordinator
+  private val adMobRuntime = container.adMobRuntime
+  private var adsConsentJob: Job? = null
+  private var rewardedAdJob: Job? = null
   private val connectivityObserver = container.connectivityObserver
+  val isOnline: StateFlow<Boolean> = connectivityObserver.isOnline
+
+  fun retryInternetConnection() { connectivityObserver.refresh() }
 
   private var cooldownTickerJob: Job? = null
 
@@ -159,6 +169,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
             repository.reconcileApprovedReferralRewards()
             val (todayCount, lastTs, txIds) = repository.loadAdUsageForActiveAccount()
             adMobCoordinator.hydrateDailyUsage(todayCount, lastTs, txIds)
+            startAdCooldownTicker()
           }
         } else {
           repository.setActiveAccountId(null)
@@ -166,11 +177,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
         _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
       }
     }
-    launchSafe {
-      preferences.collectLatest { prefs ->
-        adMobCoordinator.syncUmpPreference(prefs.umpConsentObtained)
-      }
-    }
+    // Legacy persisted consent is deliberately not trusted: only the real UMP SDK authorizes requests.
     connectivityObserver.startObserving {
       launchSafe {
         if (localAuthStore.currentSession().isReadyAndUnlocked) {
@@ -189,11 +196,12 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun onAppForegrounded() {
+    val online = connectivityObserver.refresh()
     launchSafe {
       val locked = localAuthStore.checkAndApplyAutoLock()
       if (locked) {
         _feedbackMessage.value = "Sessão bloqueada automaticamente por inatividade."
-      } else if (localAuthStore.currentSession().isReadyAndUnlocked) {
+      } else if (online && localAuthStore.currentSession().isReadyAndUnlocked) {
         triggerBackgroundReferralSync(force = false)
       }
     }
@@ -329,8 +337,10 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     desiredReferralId: String?,
     referredById: String?,
   ) {
+    if (_isBusy.value) return
+    if (!connectivityObserver.refresh()) { _feedbackMessage.value = "Você está sem internet. Verifique sua conexão."; return }
+    _isBusy.value = true
     launchSafe {
-      _isBusy.value = true
       val outcome = repository.registerAccount(
         rawUsername = username,
         rawDisplayName = displayName,
@@ -348,6 +358,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
           _feedbackMessage.value = outcome.message
         }
         is AuthActionOutcome.Failure -> {
+          // Um rascunho persistido pode precisar ser retomado pela tela de login.
+          _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
           _feedbackMessage.value = outcome.reason
         }
       }
@@ -355,6 +367,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun loginLocalAccount(username: String, password: String) {
+    if (_isBusy.value) return
+    if (!connectivityObserver.refresh()) { _feedbackMessage.value = "Você está sem internet. Verifique sua conexão."; return }
     launchSafe {
       val session = localAuthStore.currentSession()
       val remainingLock = session.remainingLockoutSeconds()
@@ -373,6 +387,10 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
           triggerBackgroundReferralSync(force = true)
         }
         is AuthActionOutcome.Failure -> {
+          if (!outcome.countAsInvalidCredentials) {
+            _feedbackMessage.value = outcome.reason
+            return@launchSafe
+          }
           val afterFail = localAuthStore.recordFailedAttempt()
           val lockSec = afterFail.remainingLockoutSeconds()
           _feedbackMessage.value = if (lockSec > 0L) {
@@ -420,7 +438,8 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   fun unlockWithBiometricsSucceeded() {
     launchSafe {
       val session = localAuthStore.currentSession()
-      if (!session.activeAccountId.isNullOrBlank()) {
+      if (!session.activeAccountId.isNullOrBlank() && session.biometricEnabled &&
+        session.remainingLockoutSeconds() == 0L && biometricAvailability == BiometricAvailability.AVAILABLE) {
         localAuthStore.unlockSession()
         _feedbackMessage.value = "Sessão desbloqueada por biometria."
         triggerBackgroundReferralSync(force = true)
@@ -572,32 +591,82 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun grantUmpConsent() {
-    launchSafe {
-      preferencesStore.setUmpConsentObtained(true)
-      adMobCoordinator.grantUmpConsent()
-      _feedbackMessage.value = "Consentimento UMP confirmado. Slots de teste AdMob prontos."
+  fun prepareAds(activity: Activity) {
+    if (adsConsentJob?.isActive == true || rewardedAdJob?.isActive == true) return
+    adsConsentJob = launchSafe {
+      try {
+        val status = adMobRuntime.refreshConsent(activity)
+        adMobCoordinator.updateSdkConsent(status.ready, status.privacyOptionsRequired)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        adMobCoordinator.updateSdkConsent(false, adMobCoordinator.state.value.privacyOptionsRequired)
+      }
     }
   }
 
-  fun triggerRewardedAd() {
-    launchSafe {
-      localAuthStore.touchActivity()
-      when (val outcome = adMobCoordinator.requestRewardedAdPresentation(AdFormat.REWARDED)) {
-        is AdRewardOutcome.Blocked -> {
-          _feedbackMessage.value = outcome.reason
+  fun reviewAdsPrivacy(activity: Activity) {
+    if (!adMobCoordinator.state.value.privacyOptionsRequired) {
+      _feedbackMessage.value = "As opções de privacidade dos anúncios não são exigidas neste momento."
+      return
+    }
+    if (adsConsentJob?.isActive == true || rewardedAdJob?.isActive == true) {
+      _feedbackMessage.value = "Aguarde a operação de publicidade atual."
+      return
+    }
+    adsConsentJob = launchSafe {
+      val wasRequired = adMobCoordinator.state.value.privacyOptionsRequired
+      adMobCoordinator.updateSdkConsent(false, wasRequired)
+      try {
+        val status = adMobRuntime.showPrivacyOptions(activity)
+        adMobCoordinator.updateSdkConsent(status.ready, status.privacyOptionsRequired)
+        _feedbackMessage.value = when (status.privacyReview) {
+          RealAdMobRuntime.PrivacyReview.COMPLETED -> "Preferências de publicidade atualizadas."
+          RealAdMobRuntime.PrivacyReview.NOT_REQUIRED -> "As opções de privacidade dos anúncios não são exigidas neste momento."
+          RealAdMobRuntime.PrivacyReview.FAILED -> "Não foi possível abrir as opções de privacidade. Tente novamente."
+          null -> if (!status.ready) "Publicidade indisponível no momento." else null
         }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        adMobCoordinator.updateSdkConsent(false, wasRequired)
+        _feedbackMessage.value = "Não foi possível abrir as opções de publicidade."
+      }
+    }
+  }
+
+  fun triggerRewardedAd(activity: Activity, placementIsCurrent: () -> Boolean) {
+    if (rewardedAdJob?.isActive == true || adsConsentJob?.isActive == true) return
+    rewardedAdJob = launchSafe {
+      val session = localAuthStore.currentSession()
+      val accountId = session.activeAccountId
+      if (!session.isReadyAndUnlocked || accountId.isNullOrBlank() || !isOnline.value ||
+        !placementIsCurrent()) return@launchSafe
+      localAuthStore.touchActivity()
+      val (count, last, txIds) = repository.loadAdUsageForActiveAccount()
+      adMobCoordinator.hydrateDailyUsage(count, last, txIds)
+      startAdCooldownTicker()
+      when (val outcome = adMobCoordinator.requestRewardedAdPresentation(AdFormat.REWARDED) { config ->
+        adMobRuntime.presentRewarded(activity, config.adUnitId) {
+          isOnline.value && authSession.value.isReadyAndUnlocked &&
+            authSession.value.activeAccountId == accountId && placementIsCurrent()
+        }
+      }) {
+        is AdRewardOutcome.Blocked -> _feedbackMessage.value = outcome.reason
         is AdRewardOutcome.Credited -> {
           val ok = repository.recordRewardedAdXp(
             adNetworkTxId = outcome.adNetworkTxId,
             format = outcome.format,
             rewardXp = outcome.rewardXp,
+            expectedAccountId = accountId,
           )
-          startAdCooldownTicker()
-          _feedbackMessage.value = if (ok) {
-            "Vídeo recompensado concluído! +${outcome.rewardXp} QR-XP creditados."
-          } else {
-            "Recompensa de anúncio duplicada bloqueada localmente."
+          if (authSession.value.activeAccountId == accountId) {
+            startAdCooldownTicker()
+            _feedbackMessage.value = if (ok) {
+              "Vídeo recompensado concluído! +${outcome.rewardXp} QR-XP creditados."
+            } else {
+              "A recompensa não foi registrada (conta indisponível ou transação duplicada)."
+            }
           }
         }
       }
@@ -686,19 +755,19 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun deleteLocalAccount() {
+    if (_isBusy.value) return
+    _isBusy.value = true
     launchSafe {
-      _isBusy.value = true
-      val deleted = repository.deleteActiveAccountLocally()
-      if (deleted) {
-        localAuthStore.signOut()
-        _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
-      }
-      _isBusy.value = false
-      _feedbackMessage.value = if (deleted) {
-        "Todos os dados locais desta conta foram excluídos definitivamente (LGPD)."
-      } else {
-        "Nenhuma conta local ativa para excluir."
-      }
+      try {
+        when (val outcome = repository.deleteActiveAccountCompletely()) {
+          is AccountDeletionOutcome.Completed -> {
+            localAuthStore.signOut()
+            _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
+            _feedbackMessage.value = outcome.message
+          }
+          is AccountDeletionOutcome.NotCompleted -> _feedbackMessage.value = outcome.message
+        }
+      } finally { _isBusy.value = false }
     }
   }
 

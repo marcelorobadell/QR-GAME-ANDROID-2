@@ -34,3 +34,6 @@ A aprovação não equivale a release de produção. Revisar segurança de chave
 ## Atualização posterior — 14/12/2026
 
 Anotação 001 implementada: Rotacionar Chave agora em Configurações → Segurança. Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](https://github.com/dietasmilenares/QR-GAME-ANDROID-2/actions/runs/49211875682) concluído com sucesso (APK debug, verificação de assinatura e testes unitários/Robolectric); aprovação física da nova localização relatada pelo proprietário em 14/12/2026. A aprovação original dos nove testes em 13/12 permanece histórica; não se presume execução de novos cenários criptográficos além da aprovação da alteração informada.
+
+## Validade na QA
+Preservar nove resultados e aprovação da localização de rotação no escopo original. Mudanças posteriores em cofre, ledger, backup, auth e sync afetam potencialmente 02–09; delimitar revalidação a caminhos alterados/dependências aproveitando CI e relatos do mínimo (docs/12). Não repetir inicialização por mudança documental. SHA físico atual não comprovado. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.local.LocalEcosystemState
 import com.example.data.preferences.LocalAuthSession
 import com.example.data.preferences.UserPreferences
@@ -163,7 +164,7 @@ fun ProfileScreen(
   ) { uri: Uri? ->
     if (uri != null) {
       val content = runCatching {
-        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        context.contentResolver.openInputStream(uri)?.use { com.example.data.security.LocalCryptoVault.readBoundedBackup(it) }
       }.getOrNull()
       if (content.isNullOrBlank()) {
         onShowFeedback("Não foi possível ler o arquivo de backup selecionado.")
@@ -511,7 +512,7 @@ fun ProfileScreen(
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Exportar Backup Criptografado", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
             Text(
-              text = "Defina uma senha forte (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres) para proteger seu arquivo AES-256-GCM. Guarde essa senha com segurança. A chave recuperável do QR Friends integra o arquivo protegido. Para backup integral use pelo menos 12 caracteres. Não compartilhe o arquivo e a senha; após rotação, gere novo backup.",
+              text = "Defina uma senha forte (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres) para proteger seu arquivo AES-256-GCM. Guarde essa senha com segurança. A chave recuperável do QR Friends integra o arquivo protegido. Para backup integral use pelo menos 12 caracteres. Quem possuir o arquivo e a senha pode utilizar a mesma identidade QR Friends em outro aparelho. A rotação revoga a chave anterior no servidor; após rotacionar, gere novo backup e descarte cópias antigas com segurança.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
@@ -687,6 +688,8 @@ fun SettingsScreen(
   onNavigate: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
+  adsPrivacyAvailable: Boolean = false,
+  onAdsPrivacy: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
   LazyColumn(
@@ -790,6 +793,9 @@ fun SettingsScreen(
         SecondaryMenuRow("Suporte", Icons.AutoMirrored.Filled.HelpOutline, "settings_support_link") { onNavigate("support") }
         SecondaryMenuRow("Termos de Utilização", Icons.Filled.Description, "settings_terms_link") { onNavigate("terms") }
         SecondaryMenuRow("Política de Privacidade", Icons.Filled.PrivacyTip, "settings_privacy_link") { onNavigate("privacy") }
+        if (adsPrivacyAvailable) {
+          SecondaryMenuRow("Privacidade dos anúncios", Icons.Filled.PrivacyTip, "settings_ad_privacy_link", onAdsPrivacy)
+        }
       }
     }
   }
@@ -975,6 +981,8 @@ fun SecurityScreen(
   onRotateKey: () -> Unit = {},
 ) {
   val colors = QrCashThemeTokens.colors
+  val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+  var deletionFeedback by remember { mutableStateOf(false) }
   var confirmDeletion by remember { mutableStateOf(false) }
   var confirmRotation by remember(authSession.activeAccountId) { mutableStateOf(false) }
   val isRegistered = ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED
@@ -1080,6 +1088,24 @@ fun SecurityScreen(
       }
 
       item {
+        GlassVaultSurface(accentColor = colors.dangerCoral) {
+          Text("Exclusão de conta QR Friends", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          if (BuildConfig.QR_FRIENDS_STAGING) Text("HOMOLOGAÇÃO — use somente contas fictícias.", style = MaterialTheme.typography.bodySmall, color = colors.dangerCoral)
+          Text("Use a exclusão integral abaixo. Se a confirmação remota não for possível, solicite assistência pelo canal privado. Não envie senha, chave privada ou backup.",
+            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+          Text(com.example.domain.config.PrivacyNotice.CONTACT_EMAIL, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+          OutlinedButton(
+            onClick = {
+              deletionFeedback = runCatching {
+                uriHandler.openUri(com.example.domain.config.PrivacyNotice.DELETION_EMAIL_URI)
+              }.isFailure
+            },
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("security_request_remote_deletion_btn"),
+          ) { Text("Solicitar exclusão de conta QR Friends") }
+          if (deletionFeedback) Text("Abra seu e-mail manualmente e utilize o contato acima.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        }
+      }
+      item {
         OutlinedButton(
           onClick = { confirmDeletion = true },
           modifier = Modifier
@@ -1090,7 +1116,7 @@ fun SecurityScreen(
         ) {
           Icon(Icons.Filled.DeleteForever, contentDescription = null)
           Spacer(modifier = Modifier.width(8.dp))
-          Text("Excluir Conta Local Definitivamente (LGPD)")
+          Text("Excluir conta e dados locais e remotos")
         }
       }
     }
@@ -1138,9 +1164,9 @@ fun SecurityScreen(
           accentColor = colors.dangerCoral,
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Confirmar Exclusão Local?", style = MaterialTheme.typography.headlineSmall, color = colors.dangerCoral)
+            Text("Confirmar exclusão integral?", style = MaterialTheme.typography.headlineSmall, color = colors.dangerCoral)
             Text(
-              text = "Esta ação apaga permanentemente conta, histórico de notas, carteira, conversões e conquistas deste dispositivo. Só poderá recuperar se possuir um Backup Criptografado salvo fora do app.",
+              text = "O QR Friends precisa confirmar a exclusão e revogação da ID. Somente depois serão apagados os dados locais e a chave deste aparelho. A ID não poderá ser reutilizada; backups externos não são apagados automaticamente. Se houver falha, retome nesta tela.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
@@ -1159,7 +1185,7 @@ fun SecurityScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = colors.dangerCoral, contentColor = Color.White),
                 modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("security_confirm_delete_btn"),
               ) {
-                Text("Excluir Tudo")
+                Text("Excluir conta")
               }
             }
           }

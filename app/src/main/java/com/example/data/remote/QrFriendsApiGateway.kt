@@ -8,10 +8,14 @@ import com.example.domain.referrals.ReferralIdValidator
 import com.example.domain.referrals.ReferralRegistryGateway
 import com.example.domain.referrals.ReferralValidationOutcome
 import com.example.domain.referrals.RemoteAuthVerifyOutcome
+import com.example.domain.referrals.RemoteDeleteOutcome
 import com.example.domain.referrals.RemoteHealthInfo
 import com.example.domain.referrals.RemoteKeyRotateOutcome
 import com.example.domain.referrals.RemoteRegisterOutcome
 import com.example.domain.referrals.RemoteSyncOutcome
+import com.example.domain.referrals.ReferralPrivacyEvent
+import com.example.domain.referrals.RemotePrivacyOutcome
+import org.json.JSONArray
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -53,6 +57,7 @@ class HttpsUrlConnectionTransport(
       connection.connectTimeout = connectTimeoutMs
       connection.readTimeout = readTimeoutMs
       connection.useCaches = false
+      connection.instanceFollowRedirects = false
       connection.doInput = true
       request.headers.forEach { (key, value) ->
         connection.setRequestProperty(key, value)
@@ -109,6 +114,12 @@ data class ReferralSyncRequestDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class DeletePlayerRequestDto(
+  val id: String,
+  @Json(name = "public_key") val publicKey: String,
+)
+
+@JsonClass(generateAdapter = true)
 data class RotateKeyRequestDto(
   @Json(name = "new_public_key") val newPublicKey: String,
 )
@@ -133,6 +144,7 @@ class QrFriendsApiGateway(
   private val registerReqAdapter = moshi.adapter(UserRegisterRequestDto::class.java)
   private val validateReqAdapter = moshi.adapter(ReferralValidateRequestDto::class.java)
   private val syncReqAdapter = moshi.adapter(ReferralSyncRequestDto::class.java)
+  private val deleteReqAdapter = moshi.adapter(DeletePlayerRequestDto::class.java)
   private val rotateReqAdapter = moshi.adapter(RotateKeyRequestDto::class.java)
 
   override suspend fun checkHealth(): Result<RemoteHealthInfo> = withContext(Dispatchers.IO) {
@@ -197,6 +209,9 @@ class QrFriendsApiGateway(
         throw IOException("Campo obrigatório 'registry.path' ausente em /v1/health.")
       }
 
+      if (baseUrl == STAGING_BASE_URL && (registryPath != "qr-game/registry.test.json" || apiVersion !in setOf("1.3.2", "1.3.3"))) {
+        throw IOException("Ambiente de homologação incompatível com o registro esperado.")
+      }
       val serverTime = root.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
       RemoteHealthInfo(
@@ -249,7 +264,7 @@ class QrFriendsApiGateway(
       val root = runCatching { JSONObject(resp.bodyText) }.getOrNull()
         ?: return@withContext ReferralIdAvailability.NetworkError("Resposta inválida ao consultar ID $normalized.")
 
-      if (!root.optBoolean("ok", false) || resp.statusCode !in 200..299) {
+      if (root.opt("ok") != true || resp.statusCode !in 200..299) {
         val err = parseError(resp.bodyText)
         return@withContext when (err.code) {
           "INVALID_ID_FORMAT", "INVALID_ID_TYPE" -> ReferralIdAvailability.InvalidFormat(err.message ?: "Formato de ID inválido.")
@@ -260,14 +275,19 @@ class QrFriendsApiGateway(
 
       val data = root.optJSONObject("data")
         ?: return@withContext ReferralIdAvailability.NetworkError("Payload incompleto de disponibilidade.")
+      if (data.opt("id") != normalized || data.opt("valid_format") !is Boolean ||
+        data.opt("available") !is Boolean || data.opt("registered") !is Boolean) {
+        return@withContext ReferralIdAvailability.NetworkError("Confirmação de disponibilidade incompleta ou de outra ID.")
+      }
       val serverTime = data.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
-      val validFormat = data.optBoolean("valid_format", true)
+      val validFormat = data.optBoolean("valid_format", false)
       val available = data.optBoolean("available", false)
       val registered = data.optBoolean("registered", false)
       val reason = data.optString("reason", "")
 
       when {
+        reason == "ID_TOMBSTONED" -> ReferralIdAvailability.Occupied(normalized, "Esta ID foi revogada e não pode ser reutilizada.", serverTime)
         !validFormat -> ReferralIdAvailability.InvalidFormat("Formato inválido para ID $normalized ($reason).")
         available && !registered -> ReferralIdAvailability.Available(normalized, serverTime)
         else -> ReferralIdAvailability.Occupied(
@@ -350,8 +370,11 @@ class QrFriendsApiGateway(
     val referrerObj = data.optJSONObject("referrer")
 
     if (valid && referrerExists) {
+      if (root.opt("ok") != true || data.opt("valid") != true || data.opt("referrer_exists") != true || referrerObj?.opt("id") != cleanReferrer) {
+        return@withContext ReferralValidationOutcome.NetworkError("Confirmação do indicador incompleta ou divergente.")
+      }
       ReferralValidationOutcome.Valid(
-        referrerId = referrerObj?.optString("id", cleanReferrer) ?: cleanReferrer,
+        referrerId = cleanReferrer,
         referrerCreatedAt = referrerObj?.optString("created_at")?.takeIf { it.isNotBlank() },
       )
     } else {
@@ -414,10 +437,15 @@ class QrFriendsApiGateway(
         message = "Resposta inesperada ao registrar ID (${resp.statusCode}).",
       )
 
-    if (root.optBoolean("ok", false) && resp.statusCode in 200..299) {
+    if (root.opt("ok") == true && resp.statusCode in 200..299) {
       val data = root.optJSONObject("data")
         ?: return@withContext RemoteRegisterOutcome.TransientError("INVALID_PAYLOAD", "Resposta sem objeto data.")
       val userObj = data.optJSONObject("user")
+      if (userObj == null || userObj.opt("id") != cleanId ||
+        (userObj.has("public_key") && userObj.opt("public_key") != pubKeyB64) ||
+        userObj.optString("created_at", "").isBlank()) {
+        return@withContext RemoteRegisterOutcome.TransientError("INVALID_PAYLOAD", "O servidor não confirmou explicitamente o cadastro da ID e identidade solicitadas.")
+      }
       val refObj = data.optJSONObject("referral")
       val serverTime = data.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
@@ -436,8 +464,8 @@ class QrFriendsApiGateway(
       }
 
       return@withContext RemoteRegisterOutcome.Confirmed(
-        userId = userObj?.optString("id", cleanId) ?: cleanId,
-        createdAt = userObj?.optString("created_at").orEmpty(),
+        userId = cleanId,
+        createdAt = userObj.optString("created_at"),
         referredBy = userObj?.optString("referred_by")?.takeIf { it.isNotBlank() && it != "null" },
         referralEvent = referralEvent,
         commitSha = data.optString("commit")?.takeIf { it.isNotBlank() },
@@ -454,7 +482,7 @@ class QrFriendsApiGateway(
         err.message ?: "A ID do indicador informada não existe no QR Friends.",
       )
       "SELF_REFERRAL", "INVALID_ID_FORMAT", "INVALID_ID_TYPE", "INVALID_PUBLIC_KEY",
-      "REFERRAL_ALREADY_EXISTS", "IDEMPOTENCY_KEY_REUSED" -> RemoteRegisterOutcome.Rejected(
+      "REFERRAL_ALREADY_EXISTS", "IDEMPOTENCY_KEY_REUSED", "ID_TOMBSTONED" -> RemoteRegisterOutcome.Rejected(
         code = err.code ?: "REJECTED",
         message = err.message ?: "Registro recusado pelo QR Friends (${err.code}).",
       )
@@ -502,7 +530,7 @@ class QrFriendsApiGateway(
       val data = root.optJSONObject("data")
         ?: return@withContext RemoteSyncOutcome.TransientError("INVALID_PAYLOAD", "Payload sem data.")
       val returnedId = data.optString("id", "").trim()
-      if (returnedId.isNotEmpty() && returnedId != cleanId) {
+      if (data.opt("id") != cleanId) {
         return@withContext RemoteSyncOutcome.AuthError(
           code = "USER_ID_MISMATCH",
           message = "Resposta de sincronização divergente da conta autenticada ($returnedId != $cleanId).",
@@ -515,6 +543,7 @@ class QrFriendsApiGateway(
           code = "INCOMPLETE_PAYLOAD",
           message = "Payload de sincronização incompleto: campo 'events' ausente.",
         )
+      val privacyEvents = mutableListOf<ReferralPrivacyEvent>()
       val events = buildList {
         for (i in 0 until eventsArr.length()) {
           val ev = eventsArr.optJSONObject(i)
@@ -525,6 +554,16 @@ class QrFriendsApiGateway(
           val eventId = ev.optString("event_id", "").trim()
           val type = ev.optString("type", "").trim()
           val role = ev.optString("role", "").trim().takeIf { it.isNotBlank() && it != "null" }
+          // v1.3.2 retains anonymized events for cursor continuity, never for a new reward.
+          if (ev.opt("anonymized") == true) {
+            val ownSide = (role == "referrer" && ev.opt("referrer_id") == cleanId && ev.has("referee_id") && ev.isNull("referee_id")) ||
+              (role == "referee" && ev.opt("referee_id") == cleanId && ev.has("referrer_id") && ev.isNull("referrer_id"))
+            if (!ownSide || eventId.isBlank() || type != "referral.created" || ev.optString("created_at", "").isBlank()) {
+              return@withContext RemoteSyncOutcome.TransientError("INCOMPLETE_EVENT", "Evento anonimizado inválido.")
+            }
+            privacyEvents.add(ReferralPrivacyEvent(eventId, requireNotNull(role), ev.optString("created_at")))
+            continue
+          }
           val referrer = ev.optString("referrer_id", "").trim()
           val referee = ev.optString("referee_id", "").trim()
           val createdAt = ev.optString("created_at", "").trim()
@@ -548,10 +587,10 @@ class QrFriendsApiGateway(
       }
       if (data.has("count") && !data.isNull("count")) {
         val reportedCount = data.optInt("count", -1)
-        if (reportedCount != events.size) {
+        if (reportedCount != eventsArr.length()) {
           return@withContext RemoteSyncOutcome.TransientError(
             code = "INCOMPLETE_PAGE_COUNT",
-            message = "Contagem de eventos divergente na resposta ($reportedCount vs ${events.size}).",
+            message = "Contagem de eventos divergente na resposta ($reportedCount vs ${eventsArr.length()}).",
           )
         }
       }
@@ -570,17 +609,18 @@ class QrFriendsApiGateway(
       return@withContext RemoteSyncOutcome.Success(
         userId = returnedId.ifBlank { cleanId },
         events = events,
-        count = data.optInt("count", events.size),
+        count = events.size,
         totalMatching = data.optInt("total_matching", events.size),
         cursor = cursor,
         hasMore = hasMore,
         serverTimeSeconds = serverTime,
+        privacyEvents = privacyEvents,
       )
     }
 
     val err = parseError(resp.bodyText)
     return@withContext when (err.code) {
-      "INVALID_SIGNATURE", "USER_NOT_FOUND", "LEGACY_USER_NO_KEY", "AUTH_ID_MISSING", "AUTH_HEADERS_MISSING" ->
+      "INVALID_SIGNATURE", "USER_NOT_FOUND", "LEGACY_USER_NO_KEY", "AUTH_ID_MISSING", "AUTH_HEADERS_MISSING", "ACCOUNT_DELETED", "ID_TOMBSTONED" ->
         RemoteSyncOutcome.AuthError(
           code = err.code ?: "AUTH_ERROR",
           message = err.message ?: "Autenticação criptográfica rejeitada (${err.code}).",
@@ -619,10 +659,13 @@ class QrFriendsApiGateway(
 
     if (root.optBoolean("ok", false) && resp.statusCode in 200..299) {
       val data = root.optJSONObject("data")
-      val serverTime = data?.optLong("server_time", 0L) ?: 0L
+      if (data == null || data.opt("authenticated") != true || data.opt("id") != cleanId) {
+        return@withContext RemoteAuthVerifyOutcome.TransientError("AUTH_INCOMPLETE", "Servidor não confirmou autenticação e identidade esperadas.")
+      }
+      val serverTime = data.optLong("server_time", 0L)
       updateClockOffsetIfPresent(serverTime)
       return@withContext RemoteAuthVerifyOutcome.Verified(
-        userId = data?.optString("id", cleanId) ?: cleanId,
+        userId = cleanId,
         createdAt = data?.optString("created_at")?.takeIf { it.isNotBlank() },
         referredBy = data?.optString("referred_by")?.takeIf { it.isNotBlank() && it != "null" },
         serverTimeSeconds = serverTime,
@@ -631,7 +674,7 @@ class QrFriendsApiGateway(
 
     val err = parseError(resp.bodyText)
     return@withContext when (err.code) {
-      "INVALID_SIGNATURE", "USER_NOT_FOUND", "LEGACY_USER_NO_KEY", "AUTH_ID_MISSING", "AUTH_HEADERS_MISSING" ->
+      "INVALID_SIGNATURE", "USER_NOT_FOUND", "LEGACY_USER_NO_KEY", "AUTH_ID_MISSING", "AUTH_HEADERS_MISSING", "ACCOUNT_DELETED", "ID_TOMBSTONED" ->
         RemoteAuthVerifyOutcome.AuthRejected(err.code ?: "AUTH_ERROR", err.message ?: "Chave não autorizada.")
       else ->
         RemoteAuthVerifyOutcome.TransientError(err.code ?: "HTTP_${resp.statusCode}", err.message ?: "Erro temporário.")
@@ -667,10 +710,10 @@ class QrFriendsApiGateway(
       val data = root.optJSONObject("data")
       val serverTime = data?.optLong("server_time", 0L) ?: 0L
       updateClockOffsetIfPresent(serverTime)
-      val rotated = data?.optBoolean("rotated", false) == true
+      val rotated = data != null && data.opt("rotated") == true && data.opt("id") == cleanId
       return@withContext if (rotated) {
         RemoteKeyRotateOutcome.Rotated(
-          userId = data?.optString("id", cleanId) ?: cleanId,
+          userId = cleanId,
           commitSha = data?.optString("commit")?.takeIf { it.isNotBlank() },
           serverTimeSeconds = serverTime,
         )
@@ -687,6 +730,67 @@ class QrFriendsApiGateway(
         RemoteKeyRotateOutcome.TransientError(err.code ?: "HTTP_${resp.statusCode}", err.message ?: "Falha temporária na rotação.")
     }
   }
+
+  override suspend fun checkReferralPrivacy(referralId: String, keyAlias: String, eventIds: List<String>): RemotePrivacyOutcome = withContext(Dispatchers.IO) {
+    val id = ReferralIdValidator.normalize(referralId)
+    if (!ReferralIdValidator.isValid(id) || eventIds.size !in 1..50 || eventIds.distinct().size != eventIds.size ||
+      eventIds.any { it.isBlank() || it.length > 120 }) return@withContext RemotePrivacyOutcome.Unavailable("Lote de privacidade inválido.")
+    val raw = JSONObject().put("event_ids", JSONArray(eventIds)).toString().toByteArray(StandardCharsets.UTF_8)
+    val response = executeSignedPostWithClockRetry("/v1/referrals/privacy", id, keyAlias, raw)
+      ?: return@withContext RemotePrivacyOutcome.Unavailable("Sem confirmação da privacidade do histórico.")
+    val root = runCatching { JSONObject(response.bodyText) }.getOrNull()
+    val data = root?.optJSONObject("data")
+    val rows = data?.optJSONArray("events")
+    if (response.statusCode !in 200..299 || root?.opt("ok") != true || data == null ||
+      data.opt("id") != id || data.optInt("privacy_version", -1) != 1 || rows == null || data.optInt("count", -1) != rows.length()) {
+      return@withContext RemotePrivacyOutcome.Unavailable("Reconciliação de privacidade não confirmada pelo servidor.")
+    }
+    val result = mutableListOf<ReferralPrivacyEvent>()
+    val seen = mutableSetOf<String>()
+    for (i in 0 until rows.length()) {
+      val row = rows.optJSONObject(i) ?: return@withContext RemotePrivacyOutcome.Unavailable("Evento de privacidade inválido.")
+      val eventId = row.optString("event_id")
+      val role = row.optString("role")
+      val at = row.optString("created_at")
+      val ownSide = (role == "referrer" && row.opt("referrer_id") == id && row.has("referee_id") && row.isNull("referee_id")) ||
+        (role == "referee" && row.opt("referee_id") == id && row.has("referrer_id") && row.isNull("referrer_id"))
+      if (!ownSide || row.opt("anonymized") != true || row.opt("type") != "referral.created" ||
+        eventId !in eventIds || !seen.add(eventId) || at.isBlank()) {
+        return@withContext RemotePrivacyOutcome.Unavailable("Confirmação de privacidade divergente.")
+      }
+      result.add(ReferralPrivacyEvent(eventId, role, at))
+    }
+    updateClockOffsetIfPresent(data.optLong("server_time", 0L))
+    RemotePrivacyOutcome.Confirmed(result)
+  }
+
+  override suspend fun deletePlayer(
+    referralId: String,
+    keyAlias: String,
+    idempotencyKey: String,
+  ): RemoteDeleteOutcome = withContext(Dispatchers.IO) {
+    val id = ReferralIdValidator.normalize(referralId)
+    if (!ReferralIdValidator.isValid(id)) return@withContext RemoteDeleteOutcome.NotConfirmed("INVALID_ID_FORMAT", "ID inválida.")
+    // Never create a new key for a deletion or a retry after a lost response.
+    val publicKey = qrDeletePublicKey(keyAlias)
+      ?: return@withContext RemoteDeleteOutcome.NotConfirmed("KEY_MISSING_LOCALLY", "Chave vigente indisponível; use o canal de suporte.")
+    val raw = deleteReqAdapter.toJson(DeletePlayerRequestDto(id, publicKey)).toByteArray(StandardCharsets.UTF_8)
+    val resp = executeSignedPostWithClockRetry("/v1/users/delete", id, keyAlias, raw,
+      mapOf("Idempotency-Key" to idempotencyKey))
+      ?: return@withContext RemoteDeleteOutcome.NotConfirmed("NETWORK_IO", "Sem confirmação remota. Tente novamente; seus dados e sua chave foram preservados.")
+    val root = runCatching { JSONObject(resp.bodyText) }.getOrNull()
+    val data = root?.optJSONObject("data")
+    if (resp.statusCode in 200..299 && root?.opt("ok") == true && data != null &&
+      data.opt("id") == id && data.opt("deleted") == true && data.opt("completed") == true) {
+      updateClockOffsetIfPresent(data.optLong("server_time", 0L))
+      return@withContext RemoteDeleteOutcome.Confirmed(id, data.opt("already_deleted") == true)
+    }
+    val err = parseError(resp.bodyText)
+    RemoteDeleteOutcome.NotConfirmed(err.code ?: "DELETE_NOT_CONFIRMED",
+      err.message ?: "O servidor não confirmou a exclusão integral. Tente novamente ou utilize o canal de suporte.")
+  }
+
+  private fun qrDeletePublicKey(alias: String): String? = crypto.getSec1Base64UrlOrNull(alias)
 
   private fun executeSignedPostWithClockRetry(
     path: String,
@@ -780,5 +884,6 @@ class QrFriendsApiGateway(
 
   companion object {
     const val OFFICIAL_BASE_URL = "https://qr-game-api.dietasmilenares.workers.dev"
+    const val STAGING_BASE_URL = "https://homologacao-qr-game-api.dietasmilenares.workers.dev"
   }
 }

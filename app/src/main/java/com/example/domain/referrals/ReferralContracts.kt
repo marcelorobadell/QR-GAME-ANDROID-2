@@ -46,6 +46,8 @@ enum class RemoteRegistrationStatus(val label: String) {
   REGISTERED("Ativa no QR Friends"),
   CONFLICT_LEGACY("ID já ocupada em outro aparelho"),
   KEY_LOST("Chave do aparelho ausente"),
+  DELETION_PENDING("Exclusão integral pendente"),
+  DELETION_CONFIRMED("Exclusão remota confirmada; limpeza local pendente"),
 }
 
 enum class RemoteSyncPhase {
@@ -83,6 +85,13 @@ data class PublicReferralRegistryDocument(
   val users: List<PublicReferralUserEntry> = emptyList(),
   val referrals: List<PublicReferralEventEntry> = emptyList(),
 )
+
+data class ReferralPrivacyEvent(val eventId: String, val role: String, val createdAt: String)
+
+sealed class RemotePrivacyOutcome {
+  data class Confirmed(val events: List<ReferralPrivacyEvent>) : RemotePrivacyOutcome()
+  data class Unavailable(val message: String) : RemotePrivacyOutcome()
+}
 
 data class RemoteHealthInfo(
   val status: String,
@@ -147,6 +156,7 @@ sealed class RemoteSyncOutcome {
     val cursor: String?,
     val hasMore: Boolean,
     val serverTimeSeconds: Long,
+    val privacyEvents: List<ReferralPrivacyEvent> = emptyList(),
   ) : RemoteSyncOutcome()
 
   data class AuthError(val code: String, val message: String) : RemoteSyncOutcome()
@@ -180,11 +190,23 @@ sealed class RemoteKeyRotateOutcome {
   data class TransientError(val code: String, val message: String) : RemoteKeyRotateOutcome()
 }
 
+sealed class RemoteDeleteOutcome {
+  data class Confirmed(val userId: String, val alreadyDeleted: Boolean) : RemoteDeleteOutcome()
+  data class NotConfirmed(val code: String, val message: String) : RemoteDeleteOutcome()
+}
+
 /**
  * Contrato definitivo do cliente QR Friends integrado à API Cloudflare Worker (qr-game-api v1.2.0).
  * Nenhum segredo, PAT ou senha local trafega por este contrato.
  */
 interface ReferralRegistryGateway {
+  suspend fun checkReferralPrivacy(referralId: String, keyAlias: String, eventIds: List<String>): RemotePrivacyOutcome =
+    RemotePrivacyOutcome.Unavailable("Reconciliação de privacidade indisponível.")
+
+  // Default fails closed for offline/test/legacy implementations.
+  suspend fun deletePlayer(referralId: String, keyAlias: String, idempotencyKey: String): RemoteDeleteOutcome =
+    RemoteDeleteOutcome.NotConfirmed("DELETE_UNAVAILABLE", "Exclusão remota não disponível.")
+
   suspend fun checkHealth(): Result<RemoteHealthInfo>
 
   suspend fun checkIdAvailability(referralId: String): ReferralIdAvailability

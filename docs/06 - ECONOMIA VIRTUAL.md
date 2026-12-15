@@ -9,7 +9,7 @@
 ## 2. Unidades Independentes e Parâmetros (`EconomyRulesConfig` — `RULE_VERSION = "v1.0"`)
 
 1. **QR-COIN (`qrCoinBalance: Long`, inteiro exato sem casas decimais):**
-   - Moeda virtual de acumulação obtida na leitura fiscal elegível.
+   - Moeda virtual de acumulação obtida após registro fiscal aceito pela verificação estrutural local; não há confirmação oficial SEFAZ.
    - **Parâmetro provisório preservado (`PROVISIONAL_CASHBACK_BPS = 200L` / `2,00%` — alteração pendente em `docs/14`):**
      - Cálculo exato em `ExactEconomyMath.calculateDemoCashbackQrCoins(purchaseAmountCents, cashbackBps)`:
        `((purchaseAmountCents * 200) / 10.000 [RoundingMode.DOWN]) * 10`, mínimo de `10 QR-COIN` quando ambos os operandos forem positivos (`R$ 100,00` = `2.000 QR-COIN`).
@@ -31,6 +31,9 @@
    - **Proibição na Loja:** `QR-XP` nunca pode ser gasto na `QR Store` nem convertido em `U$-D` ou dinheiro real.
 
 ## 3. Garantias Transacionais Locais (`LocalEcosystemRepository` + `LocalCryptoVault`)
-- Proibido uso de `Float` ou `Double` para saldos, taxas e conversões (`BigDecimal` + `RoundingMode.DOWN`).
+- Proibido uso de `Float` ou `Double` nos cálculos monetários de saldos, taxas e conversões (Float usado apenas para razão visual de progresso em internalGoalProgressRatio) (`BigDecimal` + `RoundingMode.DOWN`).
 - Todas as mutações de saldo (scan, conversão, compra na loja, check-in, missão, recompensa AdMob, indicação) executam dentro de `database.withTransaction` com bloqueio absoluto de saldo negativo, registro obrigatório em `local_ledger` com `idempotencyKey` e recálculo imediato do digest **HMAC-SHA256** (`integrityDigest`) da carteira.
 - **Transparência técnica:** por ser processamento local no dispositivo, a integridade criptográfica detecta alterações casuais no SQLite, mas não substitui autoridade server-side caso o aparelho esteja comprometido (root/debug avançado).
+
+## Conferência estática — 14/12/2026
+EconomyRulesConfig.kt e EconomyModels.kt confirmam v1.0, 200 bps provisórios, conversão 100.000:1, 5 U$-D para cada participante, marco 500 U$-D, cinco preços de loja, 45/120/80 QR-XP, cinco missões de 150–1.200 QR-XP e dez níveis de Bronze (0 XP) a Supreme (80.000 XP). Conversão calcula coins × 1.000.000 ÷ 100.000 com arredondamento para baixo; cashback retorna zero quando entrada não positiva, mínimo 10 quando ambas positivas. initialRewardOffers é vazio fora de BuildConfig.DEBUG: campanhas e cupons demonstrativos não são benefícios disponíveis em release. AdMob real não integrado. LocalBackupSnapshot.hasConsistentEconomy verifica cadeia e totais do ledger, duplicidade e correspondências no backup; não é prova de origem econômica independente. A confirmação de configuração não equivale a homologação de todos os fluxos. [Estado atual](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

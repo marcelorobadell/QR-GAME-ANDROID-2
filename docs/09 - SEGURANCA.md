@@ -5,7 +5,7 @@
    - Todas as rotas principais e secundárias (exceto `splash`, `onboarding`, `auth`, `terms`, `privacy` e `support`) exigem conta local ativa e sessão desbloqueada (`LocalAuthSession.isReadyAndUnlocked`).
    - Navegação direta por deep link ou recomposição para rotas autenticadas redireciona imediatamente para `"auth"`.
 2. **Derivação de Senha (`LocalCryptoVault.hashPassword` / `verifyPassword`):**
-   - `PBKDF2WithHmacSHA256`, `120.000` iterações, salt aleatório de `16` bytes (`SecureRandom`) por conta e comparação em tempo constante (`MessageDigest.isEqual`).
+   - `PBKDF2WithHmacSHA256`, `600.000` iterações para novos hashes/backups (legado `120.000`–`600.000`), salt aleatório de `16` bytes (`SecureRandom`) por conta e comparação em tempo constante (`MessageDigest.isEqual`).
 3. **Android Keystore (`AndroidKeyStoreSecretKeyProvider`, `PortableEcdsaKeyProvider` & provedor ECDSA legado):**
    - Chave simétrica `AES-256-GCM` (`qr_cash_local_vault_aes_v1`) para cifragem local de campos sensíveis (`accessKeyEncrypted` nas notas fiscais).
    - Chave `HmacSHA256` (`qr_cash_wallet_integrity_hmac_v1`) para assinatura de integridade dos saldos (`integrityDigest` na tabela `local_wallets`), verificada a cada leitura reativa no `LocalEcosystemRepository`.
@@ -48,3 +48,9 @@ Commit de código `afe637e5a173e282beb4fd5748a2da74f0ed9fdc`; [CI 49211875682](h
 ## 5. Auditoria pré-publicação (14/12/2026)
 
 A análise estática identificou limitações adicionais nos controles descritos acima, especialmente fallback sem chave do HMAC, confiança no conteúdo do backup, isolamento multi-conta e validação de respostas de autenticação. Consultar [19 — Auditoria de Segurança](19%20-%20AUDITORIA%20DE%20SEGURANCA.md) como registro atual de achados abertos. Não presumir que os controles documentados já mitigam esses riscos.
+
+## Estado vigente QA
+Achados anteriores são históricos. LocalCryptoVault remove fallback HMAC e limita KDF/envelope (16 MiB; payload 11 MiB); LocalBackupSnapshot.hasConsistentEconomy e importação validam consistência e isolamento. Manifesto allowBackup=false, cleartext=false, USE_BIOMETRIC e USE_FINGERPRINT maxSdk 27. Gateway exige booleanos e ID exato. Chave fiscal cifrada em repouso; portabilidade/revogação e privacidade remota parcialmente mitigadas. Exclusão integral reprovada. CI verde não comprova segurança integral. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).
+
+## Fonte v1.2.0 recebida e confrontada — 14/12/2026
+O proprietário forneceu o worker.js integral da versão que identifica como implantada (qr-game-api, v1.2.0, schema 2), mais os nomes dos bindings e caminho padrão. Confronto estático concluído; não solicitar novamente os arquivos Worker. REPORT.md e código concordam quanto à versão, escopo e ausência de exclusão remota. Achados W12-01–08 registrados em [auditoria do Worker](publicacao/AUDITORIA-WORKER-1.3.0.md): health em envelope versus raiz no Android, idempotência somente no cadastro e lacunas de cache, replay/rate limit, concorrência, limites de corpo, paginação e privacidade. 01.11 auditado estaticamente com achados abertos; 01.12 parcialmente protegido, não homologado. 02.02 continua reprovado integral; v1.3.0 candidata com 0/20 testes executados. Nenhum novo teste. Configuração efetiva e deployment não verificados independentemente; valores secretos não necessários. A documentação descreve o estado conhecido e as limitações; não equivale a certificação de segurança nem autorização de deploy.

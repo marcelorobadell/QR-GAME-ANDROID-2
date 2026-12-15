@@ -33,7 +33,7 @@ data class EncryptedBackupEnvelope(
   val appId: String = "QR_CASH_GAME_LOCAL_FIRST",
   val createdAtEpochMs: Long,
   val kdfAlgorithm: String = LocalCryptoVault.PBKDF2_ALGORITHM,
-  val kdfIterations: Int = LocalCryptoVault.PBKDF2_ITERATIONS,
+  val kdfIterations: Int = LocalCryptoVault.LEGACY_PBKDF2_ITERATIONS,
   val saltBase64: String,
   val ivBase64: String,
   val ciphertextBase64: String,
@@ -52,13 +52,12 @@ interface SecretKeyProvider {
 }
 
 class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
+  @Synchronized
   override fun getOrCreateAesKey(alias: String): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = runCatching { ks.getKey(alias, null) as? SecretKey }.getOrNull()
-    if (existing != null) return existing
-
-    runCatching {
-      if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+    if (ks.containsAlias(alias)) {
+      return ks.getKey(alias, null) as? SecretKey
+        ?: error("Chave AES existente indisponível; recuperação explícita necessária.")
     }
 
     val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -75,13 +74,12 @@ class AndroidKeyStoreSecretKeyProvider : SecretKeyProvider {
     return keyGen.generateKey()
   }
 
+  @Synchronized
   override fun getOrCreateHmacKey(alias: String): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = runCatching { ks.getKey(alias, null) as? SecretKey }.getOrNull()
-    if (existing != null) return existing
-
-    runCatching {
-      if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+    if (ks.containsAlias(alias)) {
+      return ks.getKey(alias, null) as? SecretKey
+        ?: error("Chave HMAC existente indisponível; recuperação explícita necessária.")
     }
 
     val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, ANDROID_KEYSTORE)
@@ -169,7 +167,9 @@ class LocalCryptoVault(
     return runCatching {
       val salt = Base64.Default.decode(expectedSaltBase64)
       val expectedHash = Base64.Default.decode(expectedHashBase64)
-      val actualHash = derivePbkdf2(password.toCharArray(), salt, iterations, expectedHash.size * 8)
+      require(iterations in LEGACY_PBKDF2_ITERATIONS..PBKDF2_ITERATIONS)
+      require(salt.size == 16 && expectedHash.size == 32)
+      val actualHash = derivePbkdf2(password.toCharArray(), salt, iterations, 256)
       MessageDigest.isEqual(expectedHash, actualHash)
     }.getOrDefault(false)
   }
@@ -190,14 +190,7 @@ class LocalCryptoVault(
       append(pendingQrCoin).append('|')
       append(ruleVersion)
     }
-    return runCatching {
-      signWithHmac(canonicalPayload)
-    }.recoverCatching {
-      keyProvider.deleteKey(WALLET_HMAC_ALIAS)
-      signWithHmac(canonicalPayload)
-    }.getOrElse {
-      "sha:" + sha256Hex("local-integrity|$canonicalPayload")
-    }
+    return signWithHmac(canonicalPayload)
   }
 
   private fun signWithHmac(canonicalPayload: String): String {
@@ -217,15 +210,15 @@ class LocalCryptoVault(
     pendingQrCoin: Long,
     ruleVersion: String,
   ): Boolean {
-    if (digest.isBlank()) return false
-    val expected = computeWalletIntegrityDigest(
+    if (!digest.startsWith("hmac:")) return false
+    val expected = runCatching { computeWalletIntegrityDigest(
       accountId = accountId,
       qrCoinBalance = qrCoinBalance,
       usdUnitMicros = usdUnitMicros,
       qrXpBalance = qrXpBalance,
       pendingQrCoin = pendingQrCoin,
       ruleVersion = ruleVersion,
-    )
+    ) }.getOrElse { return false }
     return MessageDigest.isEqual(
       expected.toByteArray(StandardCharsets.UTF_8),
       digest.toByteArray(StandardCharsets.UTF_8),
@@ -233,12 +226,7 @@ class LocalCryptoVault(
   }
 
   fun encryptWithKeystore(plaintext: String): String {
-    return runCatching {
-      performAesGcmEncrypt(plaintext)
-    }.recoverCatching {
-      keyProvider.deleteKey(LOCAL_VAULT_AES_ALIAS)
-      performAesGcmEncrypt(plaintext)
-    }.getOrDefault("")
+    return performAesGcmEncrypt(plaintext)
   }
 
   private fun performAesGcmEncrypt(plaintext: String): String {
@@ -276,10 +264,13 @@ class LocalCryptoVault(
 
     val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
     cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-    val encrypted = cipher.doFinal(plaintextJson.toByteArray(StandardCharsets.UTF_8))
+    val plainBytes = plaintextJson.toByteArray(StandardCharsets.UTF_8)
+    require(plainBytes.size <= MAX_BACKUP_PAYLOAD_BYTES) { "Backup excede limite de tamanho." }
+    val encrypted = cipher.doFinal(plainBytes)
 
     val envelope = EncryptedBackupEnvelope(
       createdAtEpochMs = nowEpochMs,
+      kdfIterations = PBKDF2_ITERATIONS,
       saltBase64 = Base64.Default.encode(salt),
       ivBase64 = Base64.Default.encode(iv),
       ciphertextBase64 = Base64.Default.encode(encrypted),
@@ -292,6 +283,10 @@ class LocalCryptoVault(
     if (passphrase.isBlank()) {
       return BackupDecryptResult.Failure("Informe a senha usada ao criar o backup criptografado.")
     }
+    if (envelopeJson.length > MAX_BACKUP_ENVELOPE_BYTES ||
+      envelopeJson.toByteArray(StandardCharsets.UTF_8).size > MAX_BACKUP_ENVELOPE_BYTES) {
+      return BackupDecryptResult.Failure("Arquivo de backup excede o tamanho permitido.")
+    }
     val envelope = runCatching { envelopeAdapter.fromJson(envelopeJson) }.getOrNull()
       ?: return BackupDecryptResult.Failure("Arquivo de backup inválido ou incompatível com o QR Cash Game.")
 
@@ -299,10 +294,19 @@ class LocalCryptoVault(
       return BackupDecryptResult.Failure("Versão ou assinatura do pacote de backup não reconhecida.")
     }
 
+    if (envelope.kdfAlgorithm != PBKDF2_ALGORITHM ||
+      envelope.kdfIterations !in LEGACY_PBKDF2_ITERATIONS..PBKDF2_ITERATIONS ||
+      envelope.saltBase64.length != 24 || envelope.ivBase64.length != 16 ||
+      envelope.ciphertextBase64.length > ((MAX_BACKUP_PAYLOAD_BYTES + 16 + 2) / 3) * 4 ||
+      !envelope.payloadSha256.matches(Regex("[0-9a-f]{64}"))) {
+      return BackupDecryptResult.Failure("Parâmetros criptográficos do backup inválidos.")
+    }
+
     return runCatching {
       val salt = Base64.Default.decode(envelope.saltBase64)
       val iv = Base64.Default.decode(envelope.ivBase64)
       val ciphertext = Base64.Default.decode(envelope.ciphertextBase64)
+      require(salt.size == 16 && iv.size == 12 && ciphertext.size in 16..(MAX_BACKUP_PAYLOAD_BYTES + 16))
       val aesBytes = derivePbkdf2(passphrase.toCharArray(), salt, envelope.kdfIterations, 256)
       val secretKey = SecretKeySpec(aesBytes, "AES")
 
@@ -342,7 +346,23 @@ class LocalCryptoVault(
 
   companion object {
     const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
-    const val PBKDF2_ITERATIONS = 120_000
+    const val LEGACY_PBKDF2_ITERATIONS = 120_000
+    const val PBKDF2_ITERATIONS = 600_000
+    const val MAX_BACKUP_ENVELOPE_BYTES = 16 * 1024 * 1024
+    const val MAX_BACKUP_PAYLOAD_BYTES = 11 * 1024 * 1024
+
+    fun readBoundedBackup(input: java.io.InputStream): String {
+      val output = java.io.ByteArrayOutputStream()
+      val buffer = ByteArray(8192)
+      while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        if (count == 0) continue
+        require(output.size() <= MAX_BACKUP_ENVELOPE_BYTES - count) { "Backup excede limite de tamanho." }
+        output.write(buffer, 0, count)
+      }
+      return String(output.toByteArray(), StandardCharsets.UTF_8)
+    }
     private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
     private const val WALLET_HMAC_ALIAS = "qr_cash_wallet_integrity_hmac_v1"

@@ -12,7 +12,7 @@
 - `domain/fiscal/NfeQrParser.kt`: Parser determinístico brasileiro (44 dígitos, Módulo-11, CNPJ, tabela UF IBGE, modelos `65`/`59`, URL QR SEFAZ e payload CF-e SAT) + hash SHA-256.
 - `domain/ads/AdMobCoordinator.kt`: Módulo AdMob com 6 formatos, IDs oficiais de teste, consentimento UMP, cooldown, teto diário hidratado do Room, prevenção de sobreposição, deduplicação de `ad_network_tx_id` e bloqueio absoluto de recompensas diferentes de `QR-XP`.
 - `data/security/`:
-  - `LocalCryptoVault.kt`: `PBKDF2WithHmacSHA256` (120.000 iterações + salt aleatório de 16 bytes + comparação constant-time `MessageDigest.isEqual`), `AndroidKeyStoreSecretKeyProvider` (`AES/GCM/NoPadding` 256 bits e `HmacSHA256` para integridade de saldos; `InMemoryTestSecretKeyProvider` restrito a testes JVM), além de envelopamento `AES-256-GCM` + SHA-256 para backups portáteis.
+  - `LocalCryptoVault.kt`: `PBKDF2WithHmacSHA256` (600.000 iterações para novos hashes/backups, legado 120.000–600.000 + salt aleatório de 16 bytes + comparação constant-time `MessageDigest.isEqual`), `AndroidKeyStoreSecretKeyProvider` (`AES/GCM/NoPadding` 256 bits e `HmacSHA256` para integridade de saldos; `InMemoryTestSecretKeyProvider` restrito a testes JVM), além de envelopamento `AES-256-GCM` + SHA-256 para backups portáteis.
   - `PortableEcdsaKeyProvider.kt`: gera ECDSA por JCA, guarda material privado em `noBackupFilesDir` com AES-GCM e chave de envelopamento no Android Keystore; valida o par antes da importação; usa aliases legados até rotação.
   - `QrFriendsCrypto.kt`: Par assimétrico ECDSA P-256 (`secp256r1` / `SHA256withECDSA`) por conta, com provedor portátil cifrado localmente e suporte ao `AndroidKeyStore` legado, codificação SEC1 65B -> 87c Base64URL, conversão DER -> IEEE P1363 64B e canonicalização `QRGAME-V1`.
   - `BiometricUnlockHelper.kt`: Integração opcional com `android.hardware.biometrics.BiometricPrompt` (Android 9+) e fallback gracioso para senha local.
@@ -34,3 +34,6 @@
 
 ## 3. Estado do Diretório `backend/`
 O diretório `backend/` (Laravel/MySQL/Nginx) foi **integralmente desacoplado do aplicativo Android** e permanece no repositório apenas como **legado desacoplado em disco**, sem necessidade de execução, VPS ou painel web para o funcionamento do QR CASH GAME.
+
+## Candidato QA (14/12/2026)
+LocalBackupSnapshot.hasConsistentEconomy reconcilia ledger; LocalEcosystemRepository protege chaves fiscais e isola importação/exclusão local via syncMutex; LocalCryptoVault falha de modo fechado no HMAC e limita envelope/payload (16/11 MiB). Manifesto desativa Auto Backup e cleartext e declara biometria. Gateway exige confirmação booleana e ID exato na autenticação/rotação e desativa redirects. Exclusão integral remota não implementada. [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

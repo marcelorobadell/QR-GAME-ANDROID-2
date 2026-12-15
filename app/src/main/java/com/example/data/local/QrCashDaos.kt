@@ -66,8 +66,11 @@ interface LocalReceiptDao {
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insert(receipt: LocalReceiptEntity)
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertAll(receipts: List<LocalReceiptEntity>)
+
+  @Query("UPDATE local_receipts SET accessKey = :encrypted WHERE accountId = :accountId AND id = :id AND accessKey = :previous")
+  suspend fun protectAccessKey(accountId: String, id: String, previous: String, encrypted: String)
 
   @Query("DELETE FROM local_receipts WHERE accountId = :accountId")
   suspend fun deleteByAccount(accountId: String)
@@ -87,8 +90,11 @@ interface LocalLedgerDao {
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIgnore(entry: LocalLedgerEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertAll(entries: List<LocalLedgerEntity>)
+
+  @Update
+  suspend fun update(entry: LocalLedgerEntity)
 
   @Query("DELETE FROM local_ledger WHERE accountId = :accountId")
   suspend fun deleteByAccount(accountId: String)
@@ -105,7 +111,7 @@ interface LocalConversionDao {
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIgnore(conversion: LocalConversionEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertAll(conversions: List<LocalConversionEntity>)
 
   @Query("DELETE FROM local_conversions WHERE accountId = :accountId")
@@ -189,7 +195,7 @@ interface LocalAdRewardDao {
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIgnore(reward: LocalAdRewardEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertAll(rewards: List<LocalAdRewardEntity>)
 
   @Query("DELETE FROM local_ad_rewards WHERE accountId = :accountId")
@@ -213,14 +219,14 @@ interface LocalReferralDao {
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIgnore(referral: LocalReferralEntity): Long
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertAll(referrals: List<LocalReferralEntity>)
 
   @Update
   suspend fun update(referral: LocalReferralEntity)
 
-  @Query("DELETE FROM local_referrals WHERE ownerAccountId = :accountId OR guestAccountId = :accountId")
-  suspend fun deleteRelatedToAccount(accountId: String)
+  @Query("DELETE FROM local_referrals WHERE ownerAccountId = :accountId")
+  suspend fun deleteByOwner(accountId: String)
 }
 
 @Dao
@@ -252,11 +258,14 @@ interface LocalNotificationDao {
   @Query("SELECT * FROM local_notifications WHERE accountId = :accountId ORDER BY createdAtEpochMs DESC")
   suspend fun listByAccount(accountId: String): List<LocalNotificationEntity>
 
-  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insert(notification: LocalNotificationEntity)
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertAll(notifications: List<LocalNotificationEntity>)
+
+  @Update
+  suspend fun update(notification: LocalNotificationEntity)
 
   @Query("UPDATE local_notifications SET isUnread = 0 WHERE accountId = :accountId")
   suspend fun markAllRead(accountId: String)

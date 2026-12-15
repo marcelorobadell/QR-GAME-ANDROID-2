@@ -36,3 +36,6 @@ Tokens implementados em `QrCashExtendedColors` via `QrCashThemeTokens.colors`, c
 - **Tela 1:** *"Transforme suas compras em recompensas."*
 - **Tela 2:** *"Acumule e conquiste recompensas."* com trio `QrCoin3D`, `UsdUnitEmblem` e `QrXpCrystal` e o texto aprovado da **Anotação 007** para `U$-D`: *"U$-D: a cada 100 mil QR-COINS acumulados, você poderá convertê-los em 1 U$-D. Sua meta inicial é alcançar 500 U$-D."*
 - **Tela 3:** *"Sua evolução abre novas possibilidades."* + emblemas Bronze/Diamante/Supreme + descrição com quebra obrigatória imediatamente antes de `"QR Cash Game."`.
+
+## Conferência estática — 14/12/2026
+Paleta e tipografia acima confirmadas em Color.kt, Theme.kt e Type.kt; o tema ativo str-1 muda cyanNeon, electricBlue e glassBorder para os acentos dourados conforme o modo. Modos DARK/LIGHT/SYSTEM, transição de cores de 360 ms e raios 12/20/28/36 dp. CurrencyVisuals.kt contém QrCoin3D, UsdUnitEmblem e QrXpCrystal. SplashOnboardingScreens.kt contém os três títulos e a quebra explícita antes de QR Cash Game.; na segunda tela, QR-XP tem a descrição "experiência para níveis, missões e conquistas.". Isso confirma implementação estática, não homologação de todos os tamanhos de tela, contraste real ou TalkBack. Não repetir aprovações de UI já registradas sem impacto. [Estado atual](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md).

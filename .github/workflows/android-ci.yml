@@ -2,14 +2,37 @@ name: QR Cash Game Android CI
 
 on:
   workflow_dispatch:
+    inputs:
+      ump_test_eea:
+        description: 'QA only: simulate EEA on registered UMP test device/emulator'
+        type: boolean
+        default: false
+      ump_test_reset:
+        description: 'QA only: reset UMP state once per test process'
+        type: boolean
+        default: false
+      ump_test_device_hash:
+        description: 'Optional UMP logcat hashed test device ID (physical device)'
+        type: string
+        required: false
+      ump_test_app_id:
+        description: 'Optional AdMob app ID with published privacy message; test ad unit IDs stay fixed'
+        type: string
+        required: false
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, qa/security-hardening-20261214 ]
   pull_request:
     branches: [ main, develop ]
 
 jobs:
   android-build-and-test:
     runs-on: ubuntu-latest
+    env:
+      ORG_GRADLE_PROJECT_qrFriendsStaging: "${{ github.ref == 'refs/heads/qa/security-hardening-20261214' || github.head_ref == 'qa/security-hardening-20261214' }}"
+      ORG_GRADLE_PROJECT_umpTestEea: "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/security-hardening-20261214' && inputs.ump_test_eea }}"
+      ORG_GRADLE_PROJECT_umpTestReset: "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/security-hardening-20261214' && inputs.ump_test_eea && inputs.ump_test_reset }}"
+      ORG_GRADLE_PROJECT_umpTestDeviceHash: "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/security-hardening-20261214' && inputs.ump_test_eea && inputs.ump_test_device_hash || '' }}"
+      ORG_GRADLE_PROJECT_umpTestAppId: "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/security-hardening-20261214' && inputs.ump_test_eea && inputs.ump_test_app_id || '' }}"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -68,9 +91,34 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
+          name: ${{ env.ORG_GRADLE_PROJECT_qrFriendsStaging == 'true' && 'app-debug-staging-apk' || 'app-debug-apk' }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Inspect QA APK package and alignment
+        if: env.ORG_GRADLE_PROJECT_qrFriendsStaging == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
+          python3 - "$apk" <<'PY'
+          import re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              native = [x for x in z.namelist() if x.startswith("lib/") and x.endswith(".so")]
+              print("Native libraries:", len(native))
+              # ZIP alignment is not a proof of ELF alignment; require separate ELF inspection if present.
+              if native:
+                  print("::warning::Native ELF page alignment still requires inspection.")
+              patterns = [rb"github_pat_[A-Za-z0-9_]{20,}", rb"gh[pousr]_[A-Za-z0-9]{20,}"]
+              for name in z.namelist():
+                  if name.endswith(".dex"):
+                      data = z.read(name)
+                      if any(re.search(pattern, data) for pattern in patterns):
+                          raise SystemExit("Potential embedded credential in DEX")
+              print("No matching GitHub credential patterns in DEX; not a full secret audit.")
+          PY
 
       - name: Run Full Unit & Robolectric Test Suite
         if: always()

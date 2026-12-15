@@ -2,6 +2,21 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
+import com.example.domain.referrals.RemoteRegistrationStatus
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -22,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
+import com.example.domain.ads.findAdActivity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -85,6 +102,7 @@ object AppRouteGatePolicy {
 
 @Composable
 fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
+  val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
   val authSession by viewModel.authSession.collectAsStateWithLifecycle()
   val isStartupHydrated by viewModel.isStartupHydrated.collectAsStateWithLifecycle()
@@ -101,6 +119,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
   val isSyncingReferrals by viewModel.isSyncingReferrals.collectAsStateWithLifecycle()
   val haptics = LocalHapticFeedback.current
   val lifecycleOwner = LocalLifecycleOwner.current
+  val adActivity = LocalContext.current.findAdActivity()
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -117,6 +136,69 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // Request UMP once per app session, with a resumed Activity and working connection.
+  DisposableEffect(lifecycleOwner, adActivity, isOnline, isStartupHydrated) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME && isOnline && isStartupHydrated) {
+        adActivity?.let(viewModel::prepareAds)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    if (isOnline && isStartupHydrated && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+      adActivity?.let(viewModel::prepareAds)
+    }
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // Do not compose navigation, scanner, ad, or economy screens behind this gate.
+  // The ViewModel/session remain alive so in-flight transactions can finish safely.
+  if (!isOnline) {
+    QrCashTheme(themeMode = preferences.themeMode, activeThemeId = ecosystem.profile.activeThemeId) {
+      InternetRequiredScreen(onRetry = viewModel::retryInternetConnection)
+    }
+    return
+  }
+  // Previously persisted legacy/unconfirmed identities may only enter a recovery screen.
+  if (authSession.isReadyAndUnlocked && (!ecosystem.isAuthenticated || ecosystem.profile.accountId != authSession.activeAccountId)) {
+    QrCashTheme(themeMode = preferences.themeMode, activeThemeId = ecosystem.profile.activeThemeId) {
+      RestrictedAccountScreen("Verificando conta", "Carregando o registro local da identidade.", false, false, {}, viewModel::signOutSession)
+    }
+    return
+  }
+  if (authSession.isReadyAndUnlocked && ecosystem.remoteRegistrationStatus in setOf(
+      RemoteRegistrationStatus.PENDING, RemoteRegistrationStatus.NOT_REGISTERED,
+      RemoteRegistrationStatus.CONFLICT_LEGACY, RemoteRegistrationStatus.KEY_LOST)) {
+    val status = ecosystem.remoteRegistrationStatus
+    QrCashTheme(themeMode = preferences.themeMode, activeThemeId = ecosystem.profile.activeThemeId) {
+      RestrictedAccountScreen(
+        "Registro global necessário",
+        when (status) {
+          RemoteRegistrationStatus.PENDING, RemoteRegistrationStatus.NOT_REGISTERED -> "Confirme sua ID no QR Friends para acessar as funcionalidades. Seus dados locais estão preservados."
+          else -> "Não foi possível confirmar a titularidade da ID. Seus dados foram preservados. Utilize o suporte: sistemacodigolucrativo@gmail.com."
+        } + (feedbackMessage?.let { "\n\n$it" } ?: ""),
+        status == RemoteRegistrationStatus.PENDING || status == RemoteRegistrationStatus.NOT_REGISTERED,
+        isSyncingReferrals,
+        { viewModel.registerLegacyQrFriendsAccount(null) },
+        viewModel::signOutSession,
+      )
+    }
+    return
+  }
+
+  if (authSession.isReadyAndUnlocked && ecosystem.remoteRegistrationStatus in setOf(
+      RemoteRegistrationStatus.DELETION_PENDING, RemoteRegistrationStatus.DELETION_CONFIRMED)) {
+    QrCashTheme(themeMode = preferences.themeMode, activeThemeId = ecosystem.profile.activeThemeId) {
+      RestrictedAccountScreen(
+        "Exclusão de conta em andamento",
+        "Retome a exclusão integral para concluir a operação. Seus dados não serão apagados antes da confirmação remota. Suporte: sistemacodigolucrativo@gmail.com." +
+          (feedbackMessage?.let { "\n\n$it" } ?: ""),
+        true, isBusy, viewModel::deleteLocalAccount, viewModel::signOutSession,
+        retryLabel = "Retomar exclusão",
+      )
+    }
+    return
   }
 
   // Strict Auth Gate protecting all non-public destinations
@@ -310,8 +392,12 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     adMobState = adMobState,
                     reducedMotion = preferences.reducedMotion,
                     onNavigate = ::navigateSingleTop,
-                    onGrantUmpConsent = viewModel::grantUmpConsent,
-                    onSimulateRewardedAd = viewModel::triggerRewardedAd,
+                    onGrantUmpConsent = { adActivity?.let(viewModel::reviewAdsPrivacy) },
+                    onSimulateRewardedAd = {
+                      adActivity?.let { activity ->
+                        viewModel.triggerRewardedAd(activity) { navController.currentDestination?.route == "rewards" }
+                      }
+                    },
                     contentPadding = innerPadding,
                   )
                 }
@@ -426,6 +512,8 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     onSetSound = viewModel::setSoundEffectsEnabled,
                     onSetAutoLockMinutes = viewModel::setAutoLockMinutes,
                     onSetBiometricEnabled = viewModel::setBiometricEnabled,
+                    adsPrivacyAvailable = BuildConfig.ADMOB_ENABLED && adMobState.privacyOptionsRequired,
+                    onAdsPrivacy = { adActivity?.let(viewModel::reviewAdsPrivacy) },
                     onNavigate = ::navigateSingleTop,
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
@@ -472,12 +560,12 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
 
                 composable("terms") {
                   LegalDocumentScreen(
-                    title = "TERMOS DE UTILIZAÇÃO (RASCUNHO INTERNO)",
+                    title = "TERMOS DE UTILIZAÇÃO",
                     bodyText = "O QR CASH GAME é uma plataforma Local-First de gamificação com economia virtual exclusivamente interna. Não constitui cassino, jogo de azar, instituição financeira, conta bancária ou recrutamento multinível.\n\n" +
                       "• QR-COIN e U\$-D são moedas virtuais exclusivas do jogo, sem equivalência em dinheiro real, saques financeiros ou PIX.\n" +
                       "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.\n" +
-                      "• Os dados da conta ficam armazenados localmente neste aparelho; exporte backups criptografados para portabilidade.\n" +
-                      "• Este texto é técnico/interno e não substitui a publicação jurídica homologada após definição do controlador.",
+                      "• Credenciais locais, carteira e histórico fiscal ficam no aparelho. O QR Friends mantém uma identidade numérica e vínculos de indicação em registro remoto; veja a Política de Privacidade. Exporte backups criptografados para portabilidade.\n" +
+                      "• As recompensas são exclusivamente virtuais e não representam dinheiro, prêmio financeiro ou desconto comercial garantido. Consulte a Política de Privacidade para os controles de dados e exclusão de conta.",
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
@@ -485,12 +573,8 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
 
                 composable("privacy") {
                   LegalDocumentScreen(
-                    title = "POLÍTICA DE PRIVACIDADE (RASCUNHO INTERNO)",
-                    bodyText = "Arquitetura Local-First orientada à minimização de dados (LGPD Lei 13.709/2018 e políticas Google Play):\n\n" +
-                      "• Credenciais, carteira, histórico fiscal e conquistas permanecem exclusivamente no banco Room do seu dispositivo.\n" +
-                      "• Backups portáteis são protegidos por criptografia AES-256-GCM com senha escolhida por você.\n" +
-                      "• A desinstalação do app sem backup exportado acarreta perda permanente dos dados locais.\n" +
-                      "• Seleção de imagens via Android Photo Picker sem permissões amplas de armazenamento; exclusão local imediata disponível em Segurança.",
+                    title = "POLÍTICA DE PRIVACIDADE",
+                    bodyText = com.example.domain.config.PrivacyNotice.body,
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
@@ -506,6 +590,42 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
           modifier = Modifier.align(Alignment.TopCenter),
         )
       }
+    }
+  }
+}
+
+/** Full-screen fail-closed gate, without active application controls behind it. */
+@Composable
+fun InternetRequiredScreen(onRetry: () -> Unit) {
+  BackHandler { /* Keep application functions inaccessible while disconnected. */ }
+  Surface(modifier = Modifier.fillMaxSize().testTag("internet-required-screen"), color = MaterialTheme.colorScheme.background) {
+    Column(
+      modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+      verticalArrangement = Arrangement.Center,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Text("Você está sem internet", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+      Text("Verifique sua conexão Wi-Fi ou dados móveis e tente novamente.", modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
+      Button(onClick = onRetry, modifier = Modifier.padding(top = 24.dp).widthIn(max = 360.dp).fillMaxWidth()) {
+        Text("Tentar novamente")
+      }
+    }
+  }
+}
+
+@Composable
+private fun RestrictedAccountScreen(title: String, message: String, canRetry: Boolean, busy: Boolean, onRetry: () -> Unit, onSignOut: () -> Unit, retryLabel: String = "Confirmar registro") {
+  BackHandler {}
+  Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Column(
+      modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+      verticalArrangement = Arrangement.Center,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+      Text(message, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
+      if (canRetry) Button(onClick = onRetry, enabled = !busy, modifier = Modifier.padding(top = 24.dp)) { Text(if (busy) "Verificando…" else retryLabel) }
+      TextButton(onClick = onSignOut, enabled = !busy) { Text("Sair da conta") }
     }
   }
 }

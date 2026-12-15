@@ -41,6 +41,7 @@ import com.example.domain.referrals.ReferralIdValidator
 import com.example.domain.referrals.ReferralRegistryGateway
 import com.example.domain.referrals.ReferralValidationOutcome
 import com.example.domain.referrals.RemoteAuthVerifyOutcome
+import com.example.domain.referrals.RemoteDeleteOutcome
 import com.example.domain.referrals.RemoteKeyRotateOutcome
 import com.example.domain.referrals.RemoteRegisterOutcome
 import com.example.domain.referrals.RemoteRegistrationStatus
@@ -84,7 +85,7 @@ sealed class ReferralLinkOutcome {
 
 sealed class AuthActionOutcome {
   data class Success(val accountId: String, val referralId: String, val message: String) : AuthActionOutcome()
-  data class Failure(val reason: String) : AuthActionOutcome()
+  data class Failure(val reason: String, val countAsInvalidCredentials: Boolean = true) : AuthActionOutcome()
 }
 
 sealed class StorePurchaseOutcome {
@@ -103,6 +104,14 @@ sealed class RemoteSyncTriggerOutcome {
   data class Pending(val message: String) : RemoteSyncTriggerOutcome()
   data class Failed(val message: String) : RemoteSyncTriggerOutcome()
 }
+
+sealed class AccountDeletionOutcome {
+  data class Completed(val message: String) : AccountDeletionOutcome()
+  data class NotCompleted(val message: String) : AccountDeletionOutcome()
+}
+
+private fun String.isDeletionInProgress(): Boolean = this == RemoteRegistrationStatus.DELETION_PENDING.name ||
+  this == RemoteRegistrationStatus.DELETION_CONFIRMED.name
 
 data class LocalEcosystemState(
   val isAuthenticated: Boolean = false,
@@ -172,6 +181,11 @@ class LocalEcosystemRepository(
   private val moshi: Moshi = Moshi.Builder().build(),
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+  private val allowBackupTransfer: Boolean = true,
+  // Legacy isolated repository fixtures may opt out; all actual app containers use the strict default.
+  private val requireConfirmedRegistration: Boolean = true,
+  // AppContainer enables this for the real application; old isolated fixtures model legacy API contracts.
+  private val requirePrivacyReconciliation: Boolean = false,
 ) {
   private val activeAccountId = MutableStateFlow<String?>(null)
   private val _lastXpEvent = MutableStateFlow<QrXpMicrointeractionEvent?>(null)
@@ -206,6 +220,30 @@ class LocalEcosystemRepository(
 
   fun clearLastXpEvent() {
     _lastXpEvent.value = null
+  }
+
+  private fun walletIntegrityValid(wallet: LocalWalletEntity): Boolean =
+    cryptoVault.verifyWalletIntegrityDigest(wallet.integrityDigest, wallet.accountId,
+      wallet.qrCoinBalance, wallet.usdUnitMicros, wallet.qrXpBalance, wallet.pendingQrCoin, wallet.ruleVersion)
+
+  private suspend fun verifiedWallet(accountId: String): LocalWalletEntity? =
+    database.walletDao().getWallet(accountId)?.takeIf(::walletIntegrityValid)
+
+  private fun protectFiscalKey(value: String): String =
+    "enc-v1:" + cryptoVault.encryptWithKeystore(value)
+
+  private fun revealFiscalKey(value: String, hash: String): String? {
+    val plain = if (value.startsWith("enc-v1:")) cryptoVault.decryptWithKeystore(value.removePrefix("enc-v1:")) else value
+    return plain?.takeIf { cryptoVault.sha256Hex(it) == hash }
+  }
+
+  private suspend fun protectLegacyFiscalKeys(accountId: String) {
+    database.withTransaction {
+      database.receiptDao().listByAccount(accountId).filterNot { it.accessKey.startsWith("enc-v1:") }.forEach { receipt ->
+        val plain = revealFiscalKey(receipt.accessKey, receipt.accessKeyHash) ?: return@forEach
+        database.receiptDao().protectAccessKey(accountId, receipt.id, receipt.accessKey, protectFiscalKey(plain))
+      }
+    }
   }
 
   private fun observeAccountState(accountId: String): Flow<LocalEcosystemState> {
@@ -245,6 +283,9 @@ class LocalEcosystemRepository(
         pendingQrCoin = wal.pendingQrCoin,
         ruleVersion = wal.ruleVersion,
       )
+      if (core.receipts.any { !it.accessKey.startsWith("enc-v1:") }) {
+        try { protectLegacyFiscalKeys(accountId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { /* Preserve unreadable legacy data. */ }
+      }
       val tier = EconomyRulesConfig.computeLevel(wal.qrXpBalance)
       val todayKey = currentDayKey()
       val invByProd = gam.inventory.associateBy { it.productId }
@@ -294,7 +335,7 @@ class LocalEcosystemRepository(
         receipts = core.receipts.map { r ->
           FiscalReceipt(
             id = r.id,
-            accessKey = r.accessKey,
+            accessKey = revealFiscalKey(r.accessKey, r.accessKeyHash).orEmpty(),
             merchantName = r.merchantName,
             merchantCategory = r.merchantCategory,
             uf = r.uf,
@@ -369,7 +410,7 @@ class LocalEcosystemRepository(
           }
           ReferralGuest(
             id = g.id,
-            displayName = "${g.guestDisplayName} (#${g.guestReferralId})",
+            displayName = if (g.guestReferralId.isBlank()) "Jogador excluído" else "${g.guestDisplayName} (#${g.guestReferralId})",
             joinedLabel = "${g.joinedLabel}$syncTag",
             status = runCatching { ReferralStatus.valueOf(g.statusName) }.getOrDefault(ReferralStatus.PENDING),
             rewardMicros = g.rewardMicros,
@@ -426,7 +467,7 @@ class LocalEcosystemRepository(
     if (database.accountDao().getByReferralId(clean) != null) {
       return@withContext ReferralIdAvailability.Occupied(
         id = clean,
-        reason = "Esta ID numérica ($clean) já está ocupada neste dispositivo.",
+        reason = "Esta ID numérica ($clean) está indisponível. Escolha outra ID numérica.",
         serverTimeSeconds = null,
       )
     }
@@ -508,19 +549,29 @@ class LocalEcosystemRepository(
       return@withContext AuthActionOutcome.Failure("Este nome de usuário já está em uso neste dispositivo.")
     }
     if (database.accountDao().getByReferralId(chosenReferralId) != null) {
-      return@withContext AuthActionOutcome.Failure("Esta ID numérica ($chosenReferralId) já está ocupada neste dispositivo.")
+      return@withContext AuthActionOutcome.Failure("Esta ID numérica ($chosenReferralId) está indisponível. Escolha outra ID numérica.")
     }
 
-    // Pré-validação não mutante online quando disponível (não impede cadastro offline)
+    // A consulta é apenas pré-validação. A reserva definitiva é a escrita atômica do backend.
     when (val availability = referralGateway.checkIdAvailability(chosenReferralId)) {
       is ReferralIdAvailability.Occupied -> return@withContext AuthActionOutcome.Failure(availability.reason)
       is ReferralIdAvailability.InvalidFormat -> return@withContext AuthActionOutcome.Failure(availability.reason)
-      else -> Unit
+      is ReferralIdAvailability.NetworkError -> if (requireConfirmedRegistration) {
+        return@withContext AuthActionOutcome.Failure("Não foi possível confirmar a disponibilidade global da ID. ${availability.reason}")
+      }
+      is ReferralIdAvailability.Available -> if (requireConfirmedRegistration && availability.id != chosenReferralId) {
+        return@withContext AuthActionOutcome.Failure("A confirmação de disponibilidade pertence a outra ID.")
+      }
     }
     if (normalizedReferrerId != null) {
       when (val refCheck = referralGateway.validateReferral(chosenReferralId, normalizedReferrerId)) {
         is ReferralValidationOutcome.Rejected -> return@withContext AuthActionOutcome.Failure(refCheck.reason)
-        else -> Unit
+        is ReferralValidationOutcome.NetworkError -> if (requireConfirmedRegistration) {
+          return@withContext AuthActionOutcome.Failure("Não foi possível validar o indicador. ${refCheck.reason}")
+        }
+        is ReferralValidationOutcome.Valid -> if (requireConfirmedRegistration && refCheck.referrerId != normalizedReferrerId) {
+          return@withContext AuthActionOutcome.Failure("A confirmação pertence a outro indicador.")
+        }
       }
     }
 
@@ -532,6 +583,9 @@ class LocalEcosystemRepository(
 
     val keyAlias = qrFriendsCrypto.defaultAlias(accountId)
     val pubKeyB64 = runCatching { qrFriendsCrypto.ensureKeyPairAndGetSec1Base64Url(keyAlias) }.getOrNull()
+    if (requireConfirmedRegistration && pubKeyB64 == null) {
+      return@withContext AuthActionOutcome.Failure("Não foi possível preparar a chave de segurança. O cadastro não foi iniciado.")
+    }
     val idempotencyKey = "reg-$accountId"
 
     val createdOutcome = database.withTransaction {
@@ -598,8 +652,23 @@ class LocalEcosystemRepository(
       )
     }
 
-    activeAccountId.value = accountId
+    // Persistir antes de enviar permite repetir os mesmos bytes/chave/idempotência após resposta perdida.
+    // Uma conta provisória não recebe sessão autenticada nem acesso à economia normal.
+    if (!requireConfirmedRegistration) activeAccountId.value = accountId
     val regSyncResult = attemptRemoteRegistrationAndSync(accountId)
+    val registered = database.accountDao().getById(accountId)?.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name
+    if (requireConfirmedRegistration && !registered) {
+      val detail = when (regSyncResult) {
+        is RemoteSyncTriggerOutcome.Synced -> regSyncResult.message
+        is RemoteSyncTriggerOutcome.Pending -> regSyncResult.message
+        is RemoteSyncTriggerOutcome.Failed -> regSyncResult.message
+      }
+      return@withContext AuthActionOutcome.Failure("Cadastro ainda não confirmado. Seus dados provisórios e sua chave foram preservados. Entre com o mesmo usuário e senha para retomar. $detail", countAsInvalidCredentials = false)
+    }
+    activeAccountId.value = accountId
+    if (requireConfirmedRegistration) {
+      return@withContext createdOutcome.copy(message = "Conta criada e ID $chosenReferralId confirmada no registro global do QR Friends.")
+    }
     val finalMsg = when (regSyncResult) {
       is RemoteSyncTriggerOutcome.Synced ->
         "Conta criada e ID $chosenReferralId registrada no QR Friends!"
@@ -629,6 +698,21 @@ class LocalEcosystemRepository(
       if (!valid) {
         return@withContext AuthActionOutcome.Failure("Usuário ou senha inválidos.")
       }
+      upgradePasswordHashIfNeeded(account, password)
+      if (requireConfirmedRegistration && account.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING.name) {
+        val result = attemptRemoteRegistrationAndSync(account.accountId)
+        if (database.accountDao().getById(account.accountId)?.remoteRegistrationStatus != RemoteRegistrationStatus.REGISTERED.name) {
+          val detail = when (result) {
+            is RemoteSyncTriggerOutcome.Synced -> result.message
+            is RemoteSyncTriggerOutcome.Pending -> result.message
+            is RemoteSyncTriggerOutcome.Failed -> result.message
+          }
+          return@withContext AuthActionOutcome.Failure("Senha verificada, mas o cadastro remoto ainda não foi confirmado. $detail", countAsInvalidCredentials = false)
+        }
+      }
+      if (requireConfirmedRegistration && account.remoteRegistrationStatus == RemoteRegistrationStatus.CONFLICT_LEGACY.name) {
+        return@withContext AuthActionOutcome.Failure("Esta ID está indisponível no registro global. Seus dados foram preservados; procure o suporte para recuperar o acesso.", countAsInvalidCredentials = false)
+      }
       activeAccountId.value = account.accountId
       AuthActionOutcome.Success(
         accountId = account.accountId,
@@ -640,13 +724,29 @@ class LocalEcosystemRepository(
   suspend fun verifyPasswordForAccount(accountId: String, password: String): Boolean =
     withContext(Dispatchers.IO) {
       val account = database.accountDao().getById(accountId) ?: return@withContext false
-      cryptoVault.verifyPassword(
+      val verified = cryptoVault.verifyPassword(
         password = password,
         expectedSaltBase64 = account.passwordSaltBase64,
         expectedHashBase64 = account.passwordHashBase64,
         iterations = account.passwordIterations,
       )
+      if (verified) upgradePasswordHashIfNeeded(account, password)
+      verified
     }
+
+  private suspend fun upgradePasswordHashIfNeeded(account: LocalAccountEntity, password: String) {
+    if (account.passwordIterations >= LocalCryptoVault.PBKDF2_ITERATIONS) return
+    val upgraded = cryptoVault.hashPassword(password)
+    database.withTransaction {
+      val current = database.accountDao().getById(account.accountId) ?: return@withTransaction
+      if (current.passwordHashBase64 == account.passwordHashBase64 &&
+        current.passwordSaltBase64 == account.passwordSaltBase64 &&
+        current.passwordIterations == account.passwordIterations) {
+        database.accountDao().update(current.copy(passwordSaltBase64 = upgraded.saltBase64,
+          passwordHashBase64 = upgraded.hashBase64, passwordIterations = upgraded.iterations))
+      }
+    }
+  }
 
   suspend fun getAccountSummary(accountId: String): LocalAccountEntity? = withContext(Dispatchers.IO) {
     database.accountDao().getById(accountId)
@@ -692,12 +792,12 @@ class LocalEcosystemRepository(
 
       val account = database.accountDao().getById(accountId)
         ?: return@withTransaction FiscalScanOutcome.Invalid("Conta local não encontrada.")
-      val wallet = database.walletDao().getWallet(accountId)
+      val wallet = verifiedWallet(accountId)
         ?: return@withTransaction FiscalScanOutcome.Invalid("Carteira local não encontrada.")
 
-      val effectiveCents = parsed.extractedAmountCents
+      val effectiveCents = parsed.extractedAmountCents?.takeIf { it > 0L }
         ?: purchaseCentsOverride?.takeIf { it > 0L }
-        ?: 19_850L
+        ?: return@withTransaction FiscalScanOutcome.Invalid("Informe o valor real da nota fiscal. Nenhum crédito foi registrado.")
       val effectiveMerchant = merchantNameOverride?.trim()?.takeIf { it.isNotBlank() }
         ?: "Estabelecimento ${parsed.model.label} (${parsed.ufSigla})"
       val rewardQrCoin = ExactEconomyMath.calculateDemoCashbackQrCoins(
@@ -709,7 +809,7 @@ class LocalEcosystemRepository(
       val receiptEntity = LocalReceiptEntity(
         id = "rcp-${UUID.randomUUID().toString().take(8)}",
         accountId = accountId,
-        accessKey = parsed.accessKey,
+        accessKey = protectFiscalKey(parsed.accessKey),
         accessKeyHash = parsed.accessKeyHash,
         merchantName = effectiveMerchant,
         merchantCategory = "Supermercado",
@@ -798,7 +898,7 @@ class LocalEcosystemRepository(
 
       val domainReceipt = FiscalReceipt(
         id = receiptEntity.id,
-        accessKey = receiptEntity.accessKey,
+        accessKey = parsed.accessKey,
         merchantName = receiptEntity.merchantName,
         merchantCategory = receiptEntity.merchantCategory,
         uf = receiptEntity.uf,
@@ -829,7 +929,7 @@ class LocalEcosystemRepository(
     val nowMs = nowEpochMsProvider()
 
     database.withTransaction {
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction false
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction false
       if (wallet.qrCoinBalance < qrCoinsToConvert) return@withTransaction false
 
       val nextCoins = wallet.qrCoinBalance - qrCoinsToConvert
@@ -920,7 +1020,7 @@ class LocalEcosystemRepository(
       if (existing != null && existing.isUnlocked) {
         return@withTransaction StorePurchaseOutcome.Rejected("Você já possui ${product.name} no seu inventário.")
       }
-      val wallet = database.walletDao().getWallet(accountId)
+      val wallet = verifiedWallet(accountId)
         ?: return@withTransaction StorePurchaseOutcome.Rejected("Carteira local indisponível.")
       if (wallet.usdUnitMicros < product.priceUsdMicros) {
         return@withTransaction StorePurchaseOutcome.Rejected("Saldo insuficiente em U\$-D para adquirir ${product.name}.")
@@ -1032,7 +1132,7 @@ class LocalEcosystemRepository(
     val done = database.withTransaction {
       val account = database.accountDao().getById(accountId) ?: return@withTransaction false
       if (account.lastCheckInDayKey == todayKey) return@withTransaction false
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction false
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction false
 
       val oldTier = EconomyRulesConfig.computeLevel(wallet.qrXpBalance)
       val nextXp = wallet.qrXpBalance + bonusXp
@@ -1109,7 +1209,7 @@ class LocalEcosystemRepository(
     val claimed = database.withTransaction {
       val mission = database.missionDao().getMission(accountId, missionId) ?: return@withTransaction null
       if (mission.isClaimed || mission.progressCurrent < mission.progressTarget) return@withTransaction null
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction null
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction null
       val account = database.accountDao().getById(accountId) ?: return@withTransaction null
 
       val oldTier = EconomyRulesConfig.computeLevel(wallet.qrXpBalance)
@@ -1193,14 +1293,18 @@ class LocalEcosystemRepository(
     adNetworkTxId: String,
     format: AdFormat,
     rewardXp: Long,
+    expectedAccountId: String? = null,
   ): Boolean = withContext(Dispatchers.IO) {
-    val accountId = activeAccountId.value ?: return@withContext false
+    // An SDK callback belongs to the account which explicitly started the ad, never a later session.
+    val accountId = expectedAccountId ?: activeAccountId.value ?: return@withContext false
     val safeGain = rewardXp.coerceAtLeast(1L)
     val nowMs = nowEpochMsProvider()
     val todayKey = currentDayKey(nowMs)
     var leveledUpTier: UserLevelTier? = null
 
     val recorded = database.withTransaction {
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction false
+      val account = database.accountDao().getById(accountId) ?: return@withTransaction false
       val inserted = database.adRewardDao().insertIgnore(
         LocalAdRewardEntity(
           id = "ad-${UUID.randomUUID().toString().take(8)}",
@@ -1213,9 +1317,6 @@ class LocalEcosystemRepository(
         ),
       )
       if (inserted <= 0L) return@withTransaction false
-
-      val wallet = database.walletDao().getWallet(accountId) ?: return@withTransaction false
-      val account = database.accountDao().getById(accountId) ?: return@withTransaction false
 
       val oldTier = EconomyRulesConfig.computeLevel(wallet.qrXpBalance)
       val nextXp = wallet.qrXpBalance + safeGain
@@ -1263,7 +1364,7 @@ class LocalEcosystemRepository(
       true
     }
 
-    if (recorded) {
+    if (recorded && activeAccountId.value == accountId) {
       _lastXpEvent.value = QrXpMicrointeractionEvent(
         id = UUID.randomUUID().toString(),
         deltaXp = safeGain,
@@ -1299,6 +1400,7 @@ class LocalEcosystemRepository(
     val account = database.accountDao().getById(accountId)
       ?: return@withContext ReferralLinkOutcome.Rejected("Conta local não encontrada.")
 
+    if (account.remoteRegistrationStatus.isDeletionInProgress()) return@withContext ReferralLinkOutcome.Rejected("Exclusão integral em andamento.")
     if (account.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name) {
       return@withContext ReferralLinkOutcome.Rejected(
         "Pelo contrato da API QR Friends v1.2.0, o indicador é definido apenas no momento do registro global.",
@@ -1342,6 +1444,7 @@ class LocalEcosystemRepository(
       val account = database.accountDao().getById(accountId)
         ?: return@withContext RemoteSyncTriggerOutcome.Failed("Conta local não encontrada.")
 
+      if (account.remoteRegistrationStatus.isDeletionInProgress()) return@withContext RemoteSyncTriggerOutcome.Failed("Exclusão integral em andamento; retome em Segurança.")
       if (account.remoteRegistrationStatus == RemoteRegistrationStatus.REGISTERED.name) {
         return@withContext syncReferrals(force = true)
       }
@@ -1366,8 +1469,9 @@ class LocalEcosystemRepository(
       val idempotencyKey = account.pendingRegIdempotencyKey ?: "reg-$accountId"
       val effectiveReferrer = account.referredByReferralId ?: cleanOptionalReferrer
 
-      database.withTransaction {
-        val current = database.accountDao().getById(accountId) ?: return@withTransaction
+      val registrationPrepared = database.withTransaction {
+        val current = database.accountDao().getById(accountId) ?: return@withTransaction false
+        if (current.remoteRegistrationStatus.isDeletionInProgress()) return@withTransaction false
         database.accountDao().update(
           current.copy(
             referredByReferralId = effectiveReferrer,
@@ -1378,7 +1482,9 @@ class LocalEcosystemRepository(
             lastReferralSyncError = null,
           ),
         )
+        true
       }
+      if (!registrationPrepared) return@withContext RemoteSyncTriggerOutcome.Failed("Exclusão integral em andamento.")
 
       attemptRemoteRegistrationAndSync(accountId)
     }
@@ -1401,6 +1507,8 @@ class LocalEcosystemRepository(
     }
 
     when (status) {
+      RemoteRegistrationStatus.DELETION_PENDING,
+      RemoteRegistrationStatus.DELETION_CONFIRMED -> RemoteSyncTriggerOutcome.Pending("Retome a exclusão integral em Segurança.")
       RemoteRegistrationStatus.NOT_REGISTERED -> RemoteSyncTriggerOutcome.Pending(
         "Conta local legada ainda não registrada no QR Friends.",
       )
@@ -1437,6 +1545,8 @@ class LocalEcosystemRepository(
    */
   suspend fun reconcileApprovedReferralRewards(): Int = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value ?: return@withContext 0
+    // Do not credit a legacy event before checking privacy with the authoritative service.
+    if (requirePrivacyReconciliation) return@withContext 0
     syncMutex.withLock {
       reconcileApprovedReferralRewardsLocked(accountId)
     }
@@ -1471,7 +1581,7 @@ class LocalEcosystemRepository(
         .coerceAtLeast(0L)
       if (complement <= 0L) return@withTransaction 0
 
-      val wallet = database.walletDao().getWallet(accountId)
+      val wallet = verifiedWallet(accountId)
         ?: error("Carteira local ausente ao complementar recompensa de indicado.")
       val idempotencyKey = "qr-friends-evt-$accountId-${targetEvent.eventId}"
       val nextUsd = wallet.usdUnitMicros + complement
@@ -1776,9 +1886,11 @@ class LocalEcosystemRepository(
 
   private suspend fun attemptRemoteRegistrationAndSync(accountId: String): RemoteSyncTriggerOutcome =
     syncMutex.withLock {
-      reconcileApprovedReferralRewardsLocked(accountId)
       var account = database.accountDao().getById(accountId)
         ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+      if (account.remoteRegistrationStatus.isDeletionInProgress()) return@withLock RemoteSyncTriggerOutcome.Pending("Retome a exclusão integral em Segurança.")
+      if (!requirePrivacyReconciliation) reconcileApprovedReferralRewardsLocked(accountId)
+      account = database.accountDao().getById(accountId) ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
 
       if (account.remoteRegistrationStatus == RemoteRegistrationStatus.PENDING.name) {
         _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
@@ -1801,6 +1913,10 @@ class LocalEcosystemRepository(
 
         when (regRes) {
           is RemoteRegisterOutcome.Confirmed -> {
+            if (regRes.userId != account.referralId) {
+              _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+              return@withLock RemoteSyncTriggerOutcome.Pending("Confirmação de registro para outra ID recusada.")
+            }
             val nowMs = nowEpochMsProvider()
             database.withTransaction {
               val latest = database.accountDao().getById(accountId) ?: return@withTransaction
@@ -1827,7 +1943,7 @@ class LocalEcosystemRepository(
 
           is RemoteRegisterOutcome.ConflictAlreadyRegistered -> {
             val verify = referralGateway.verifyAuth(account.referralId, keyAlias)
-            if (verify is RemoteAuthVerifyOutcome.Verified) {
+            if (verify is RemoteAuthVerifyOutcome.Verified && verify.userId == account.referralId) {
               database.withTransaction {
                 val latest = database.accountDao().getById(accountId) ?: return@withTransaction
                 database.accountDao().update(
@@ -1842,8 +1958,12 @@ class LocalEcosystemRepository(
                 )
               }
               account = database.accountDao().getById(accountId) ?: account
+            } else if (verify is RemoteAuthVerifyOutcome.TransientError || verify is RemoteAuthVerifyOutcome.Verified) {
+              // Sem confirmação de titularidade não transformar falha transitória em conflito definitivo.
+              _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+              return@withLock RemoteSyncTriggerOutcome.Pending("Não foi possível confirmar a titularidade da ID. A chave e a tentativa original foram preservadas.")
             } else {
-              val conflictMsg = "A ID ${account.referralId} já pertence a outro aparelho no QR Friends. Seus dados locais foram preservados."
+              val conflictMsg = "A ID ${account.referralId} já está registrada no QR Friends e não pertence a esta chave. Seus dados locais foram preservados."
               database.withTransaction {
                 val latest = database.accountDao().getById(accountId) ?: return@withTransaction
                 database.accountDao().update(
@@ -1928,6 +2048,29 @@ class LocalEcosystemRepository(
       }
 
       _remoteSyncPhase.value = RemoteSyncPhase.SYNCING
+      if (requirePrivacyReconciliation) {
+        val known = database.referralEventDao().listByAccount(accountId)
+          .filter { it.referrerId.isNotBlank() && it.refereeId.isNotBlank() }
+          .map { it.eventId }.distinct()
+        // Independent batches, no assumption that a creation cursor detects later redactions.
+        for (ids in known.chunked(50)) {
+          when (val privacy = referralGateway.checkReferralPrivacy(account.referralId, keyAlias, ids)) {
+            is com.example.domain.referrals.RemotePrivacyOutcome.Confirmed -> database.withTransaction {
+              privacy.events.forEach { applyPrivacyEventInsideTransaction(accountId, it, nowEpochMsProvider()) }
+            }
+            is com.example.domain.referrals.RemotePrivacyOutcome.Unavailable -> {
+              database.withTransaction {
+                val latest = database.accountDao().getById(accountId) ?: return@withTransaction
+                database.accountDao().update(latest.copy(lastReferralSyncError = privacy.message))
+              }
+              _remoteSyncPhase.value = RemoteSyncPhase.PENDING_RETRY
+              return@withLock RemoteSyncTriggerOutcome.Pending(privacy.message)
+            }
+          }
+        }
+        reconcileApprovedReferralRewardsLocked(accountId)
+        account = database.accountDao().getById(accountId) ?: return@withLock RemoteSyncTriggerOutcome.Failed("Conta não encontrada.")
+      }
       var currentSince: String? = account.lastReferralSyncCursor
       var totalNewEvents = 0
       var totalNewRewards = 0
@@ -1962,6 +2105,7 @@ class LocalEcosystemRepository(
             val isStalledCursor = pageRes.hasMore && (nextCursor.isNullOrBlank() || nextCursor == currentSince)
 
             database.withTransaction {
+              pageRes.privacyEvents.forEach { applyPrivacyEventInsideTransaction(accountId, it, nowMs) }
               pageRes.events.forEach { ev ->
                 val result = applyReferralEventInsideTransaction(accountId, ev, nowMs)
                 if (result.inserted) newInPage++
@@ -2056,6 +2200,57 @@ class LocalEcosystemRepository(
       RemoteSyncTriggerOutcome.Synced(totalNewEvents, totalNewRewards, summary)
     }
 
+  /** Called only inside a Room transaction, from an authenticated, validated server response. */
+  private suspend fun applyPrivacyEventInsideTransaction(
+    accountId: String, event: com.example.domain.referrals.ReferralPrivacyEvent, nowMs: Long,
+  ) {
+    val account = database.accountDao().getById(accountId) ?: return
+    require(event.eventId.isNotBlank() && event.createdAt.isNotBlank() && event.role in setOf("referrer", "referee"))
+    val previous = database.referralEventDao().getByAccountAndEvent(accountId, event.eventId)
+    if (previous != null) {
+      require(previous.role == event.role && previous.remoteCreatedAt == event.createdAt &&
+        (if (event.role == "referrer") previous.referrerId else previous.refereeId) == account.referralId)
+      val peer = if (event.role == "referrer") previous.refereeId else previous.referrerId
+      if (ReferralIdValidator.isValid(peer)) {
+        val marker = Regex("#" + Regex.escape(peer) + "(?![0-9])")
+        fun redact(value: String) = marker.replace(value, "jogador excluído")
+        if (event.role == "referrer") {
+          database.referralDao().listByOwner(accountId).filter { it.guestReferralId == peer }.forEach { guest ->
+            database.referralDao().update(guest.copy(guestReferralId = "", guestAccountId = "anonymous-" + event.eventId, guestDisplayName = "Jogador excluído"))
+          }
+        } else if (account.referredByReferralId == peer) {
+          database.accountDao().update(account.copy(referredByReferralId = null))
+        }
+        database.ledgerDao().listByAccount(accountId).filter {
+          it.idempotencyKey == "qr-friends-evt-$accountId-${event.eventId}" ||
+            it.idempotencyKey.startsWith("ref-qual-") || it.idempotencyKey.startsWith("ref-referee-") ||
+            it.title.startsWith("QR Friends")
+        }.forEach { entry ->
+          val title = redact(entry.title); val subtitle = redact(entry.subtitle)
+          if (title != entry.title || subtitle != entry.subtitle) database.ledgerDao().update(entry.copy(title = title, subtitle = subtitle))
+        }
+        database.notificationDao().listByAccount(accountId).filter { it.categoryLabel == "QR Friends" }.forEach { notice ->
+          val title = redact(notice.title); val message = redact(notice.message)
+          if (title != notice.title || message != notice.message) database.notificationDao().update(notice.copy(title = title, message = message))
+        }
+        database.referralEventDao().update(previous.copy(
+          referrerId = if (event.role == "referrer") account.referralId else "",
+          refereeId = if (event.role == "referee") account.referralId else "",
+        ))
+      }
+    } else {
+      // No new reward for a redacted event that has never been credited. Keep the event ID
+      // as a durable deduplication marker without storing the peer identity.
+      database.referralEventDao().insertIgnore(LocalReferralEventEntity(
+        rowId = "$accountId:${event.eventId}", accountId = accountId, eventId = event.eventId,
+        eventType = "referral.created", role = event.role,
+        referrerId = if (event.role == "referrer") account.referralId else "",
+        refereeId = if (event.role == "referee") account.referralId else "",
+        remoteCreatedAt = event.createdAt, rewardMicros = 0L, processedAtEpochMs = nowMs,
+      ))
+    }
+  }
+
   private data class EventApplyResult(
     val inserted: Boolean,
     val rewarded: Boolean,
@@ -2100,6 +2295,8 @@ class LocalEcosystemRepository(
     // Re-verificação idempotente (inclui eventual complemento de indicado que recebeu 0 na v0.9.2)
     val existingEvent = database.referralEventDao().getByAccountAndEvent(accountId, event.eventId)
     if (existingEvent != null) {
+      // An already-redacted event can never be re-identified or recredited by a replay.
+      if (existingEvent.referrerId.isBlank() || existingEvent.refereeId.isBlank()) return EventApplyResult(false, false)
       if (effectiveRole == "referee" && existingEvent.rewardMicros < EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS) {
         val otherRefereePaid = database.referralEventDao().listByAccount(accountId).any {
           it.eventId != existingEvent.eventId &&
@@ -2111,7 +2308,7 @@ class LocalEcosystemRepository(
           val complement = (EconomyRulesConfig.REFERRAL_REFEREE_REWARD_USD_MICROS - existingEvent.rewardMicros)
             .coerceAtLeast(0L)
           if (complement > 0L) {
-            val wallet = database.walletDao().getWallet(accountId)
+            val wallet = verifiedWallet(accountId)
               ?: error("Carteira local ausente para complemento de indicado.")
             val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
             val nextUsd = wallet.usdUnitMicros + complement
@@ -2173,7 +2370,7 @@ class LocalEcosystemRepository(
       return EventApplyResult(inserted = false, rewarded = false)
     }
 
-    val wallet = database.walletDao().getWallet(accountId)
+    val wallet = verifiedWallet(accountId)
       ?: error("Carteira local ausente ao processar evento QR Friends.")
     val idempotencyKey = "qr-friends-evt-$accountId-${event.eventId}"
 
@@ -2408,12 +2605,23 @@ class LocalEcosystemRepository(
   }
 
   suspend fun exportEncryptedBackup(passphrase: String): BackupOperationOutcome = withContext(Dispatchers.IO) {
+    if (!allowBackupTransfer) return@withContext BackupOperationOutcome.Failure("Transferência de backups bloqueada nesta build de homologação isolada.")
     val accountId = activeAccountId.value
       ?: return@withContext BackupOperationOutcome.Failure("Nenhuma conta local ativa para exportar.")
     if (passphrase.length < EconomyRulesConfig.MIN_PASSWORD_LENGTH) {
       return@withContext BackupOperationOutcome.Failure(
         "Escolha uma senha de backup com pelo menos ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres.",
       )
+    }
+    if (requirePrivacyReconciliation) {
+      // Never package known peer identities before a fresh, authenticated reconciliation.
+      val status = database.accountDao().getById(accountId)?.remoteRegistrationStatus
+      if (status == RemoteRegistrationStatus.REGISTERED.name && syncReferrals(force = true) !is RemoteSyncTriggerOutcome.Synced) {
+        return@withContext BackupOperationOutcome.Failure("Não foi possível confirmar a privacidade do histórico. Sincronize com o QR Friends antes de exportar.")
+      }
+      if (status != RemoteRegistrationStatus.REGISTERED.name) {
+        return@withContext BackupOperationOutcome.Failure("Confirme sua identidade no QR Friends antes de exportar o backup.")
+      }
     }
     val snapshot = syncMutex.withLock {
       runCatching { database.withTransaction { buildBackupSnapshot(accountId) } }.getOrNull()
@@ -2428,7 +2636,8 @@ class LocalEcosystemRepository(
     }
 
     val json = backupSnapshotAdapter.toJson(snapshot)
-    val encryptedEnvelope = cryptoVault.encryptBackupJson(json, passphrase, nowEpochMsProvider())
+    val encryptedEnvelope = runCatching { cryptoVault.encryptBackupJson(json, passphrase, nowEpochMsProvider()) }
+      .getOrElse { return@withContext BackupOperationOutcome.Failure("Não foi possível criptografar o backup dentro dos limites de segurança.") }
     BackupOperationOutcome.ExportReady(
       encryptedEnvelopeJson = encryptedEnvelope,
       summary = "Backup criptografado AES-256-GCM pronto (${snapshot.receipts.size} notas, ${snapshot.ledger.size} lançamentos).",
@@ -2437,6 +2646,7 @@ class LocalEcosystemRepository(
 
   suspend fun importEncryptedBackup(envelopeJson: String, passphrase: String): BackupOperationOutcome =
     withContext(Dispatchers.IO) {
+      if (!allowBackupTransfer) return@withContext BackupOperationOutcome.Failure("Não importe backups reais na build de homologação.")
       val decrypted = when (val res = cryptoVault.decryptBackupJson(envelopeJson, passphrase)) {
         is BackupDecryptResult.Success -> res.plaintextJson
         is BackupDecryptResult.Failure -> return@withContext BackupOperationOutcome.Failure(res.reason)
@@ -2453,9 +2663,27 @@ class LocalEcosystemRepository(
 
       val acctDto = snapshot.account
       if (snapshot.schemaVersion !in 1..2) return@withContext BackupOperationOutcome.Failure("Versão de backup incompatível.")
+      if (acctDto.portableEcdsaKey != null && passphrase.length < 12) {
+        return@withContext BackupOperationOutcome.Failure("Backup de identidade portátil exige senha de pelo menos 12 caracteres.")
+      }
+      if (!snapshot.hasConsistentEconomy() ||
+        snapshot.receipts.any { it.accessKey.length != 44 || cryptoVault.sha256Hex(it.accessKey) != it.accessKeyHash } ||
+        !acctDto.accountId.matches(Regex("[A-Za-z0-9-]{1,80}")) ||
+        acctDto.passwordIterations !in LocalCryptoVault.LEGACY_PBKDF2_ITERATIONS..LocalCryptoVault.PBKDF2_ITERATIONS) {
+        return@withContext BackupOperationOutcome.Failure("Backup rejeitado: dados econômicos ou identidade inconsistentes.")
+      }
+      val expectedAlias = acctDto.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(acctDto.accountId)
+      val aliasBase = qrFriendsCrypto.defaultAlias(acctDto.accountId)
+      if (expectedAlias != aliasBase &&
+        !expectedAlias.matches(Regex(Regex.escape(aliasBase) + "(?:_rot_[0-9]+(?:_next)?|_g[0-9]+)"))) {
+        return@withContext BackupOperationOutcome.Failure("Backup rejeitado: alias de chave não pertence à conta.")
+      }
       val nowMs = nowEpochMsProvider()
 
-      val restored = syncMutex.withLock { database.withTransaction {
+      val restored = syncMutex.withLock {
+        var createdAlias: String? = null
+        try {
+          database.withTransaction {
         // Evita colisão de username ou referralId com outra conta local distinta
         val sameUsername = database.accountDao().getByUsername(acctDto.username)
         if (sameUsername != null && sameUsername.accountId != acctDto.accountId) {
@@ -2466,19 +2694,15 @@ class LocalEcosystemRepository(
           return@withTransaction false
         }
 
-        val expectedAlias = acctDto.remoteKeyAlias ?: qrFriendsCrypto.defaultAlias(acctDto.accountId)
         val existingAccount = database.accountDao().getById(acctDto.accountId)
-        if (existingAccount?.pendingRotationKeyAlias != null) return@withTransaction false
-        if (existingAccount != null && existingAccount.remoteKeyAlias?.let { qrFriendsCrypto.hasKey(it) } == true &&
-          existingAccount.remotePublicKeyBase64 != acctDto.remotePublicKeyBase64) return@withTransaction false
-        if (acctDto.portableEcdsaKey != null) {
-          val expectedPublic = acctDto.remotePublicKeyBase64 ?: return@withTransaction false
-          if (!qrFriendsCrypto.restorePortableKey(expectedAlias, acctDto.portableEcdsaKey, expectedPublic)) {
-            return@withTransaction false
-          }
-        }
+        if (existingAccount?.pendingRotationKeyAlias != null || existingAccount?.remoteRegistrationStatus?.isDeletionInProgress() == true) return@withTransaction false
+        if (existingAccount != null && (existingAccount.username != acctDto.username ||
+          existingAccount.referralId != acctDto.referralId ||
+          (existingAccount.remotePublicKeyBase64 != null && existingAccount.remotePublicKeyBase64 != acctDto.remotePublicKeyBase64))) return@withTransaction false
+        if (acctDto.portableEcdsaKey != null && acctDto.remotePublicKeyBase64 == null) return@withTransaction false
         clearAccountTables(acctDto.accountId)
-        val localPubOnDevice = qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias)
+        val localPubOnDevice = if (acctDto.portableEcdsaKey != null) acctDto.remotePublicKeyBase64
+          else qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias)
         val restoredRemoteStatus: String
         val restoredKeyAlias: String?
         val restoredSyncError: String?
@@ -2499,8 +2723,7 @@ class LocalEcosystemRepository(
           restoredSyncError = null
         }
 
-        database.accountDao().upsert(
-          LocalAccountEntity(
+        val restoredAccount = LocalAccountEntity(
             accountId = acctDto.accountId,
             username = acctDto.username,
             displayName = acctDto.displayName,
@@ -2525,8 +2748,9 @@ class LocalEcosystemRepository(
             remoteKeyAlias = restoredKeyAlias,
             remotePublicKeyBase64 = acctDto.remotePublicKeyBase64,
             lastReferralSyncError = restoredSyncError,
-          ),
-        )
+          )
+        if (existingAccount == null) database.accountDao().insert(restoredAccount)
+        else database.accountDao().update(restoredAccount)
 
         val freshDigest = cryptoVault.computeWalletIntegrityDigest(
           accountId = acctDto.accountId,
@@ -2554,7 +2778,7 @@ class LocalEcosystemRepository(
             LocalReceiptEntity(
               id = r.id,
               accountId = acctDto.accountId,
-              accessKey = r.accessKey,
+              accessKey = protectFiscalKey(r.accessKey),
               accessKeyHash = r.accessKeyHash,
               merchantName = r.merchantName,
               merchantCategory = r.merchantCategory,
@@ -2704,9 +2928,37 @@ class LocalEcosystemRepository(
             createdAtEpochMs = nowMs,
           ),
         )
+        // Install portable key only after every SQL operation has succeeded. If commit fails,
+        // remove only a key newly introduced by this import; never remove an existing alias.
+        if (acctDto.portableEcdsaKey != null) {
+          val existed = qrFriendsCrypto.hasKey(expectedAlias) || qrFriendsCrypto.getSec1Base64UrlOrNull(expectedAlias) != null
+          check(qrFriendsCrypto.restorePortableKey(expectedAlias, acctDto.portableEcdsaKey, requireNotNull(acctDto.remotePublicKeyBase64)))
+          if (!existed) createdAlias = expectedAlias
+        }
+        // A backup can predate revocations or privacy changes. Authenticate the restored key and
+        // reconcile its event IDs before committing replacement data. Failure rolls back Room.
+        if (requirePrivacyReconciliation && restoredRemoteStatus == RemoteRegistrationStatus.REGISTERED.name) {
+          val verified = referralGateway.verifyAuth(acctDto.referralId, expectedAlias)
+          check(verified is RemoteAuthVerifyOutcome.Verified && verified.userId == acctDto.referralId)
+          val known = database.referralEventDao().listByAccount(acctDto.accountId)
+            .filter { it.referrerId.isNotBlank() && it.refereeId.isNotBlank() }.map { it.eventId }.distinct()
+          for (ids in known.chunked(50)) {
+            val privacy = referralGateway.checkReferralPrivacy(acctDto.referralId, expectedAlias, ids)
+            check(privacy is com.example.domain.referrals.RemotePrivacyOutcome.Confirmed)
+            privacy.events.forEach { applyPrivacyEventInsideTransaction(acctDto.accountId, it, nowMs) }
+          }
+        }
         true
-      } }
-      if (!restored) return@withContext BackupOperationOutcome.Failure("Backup rejeitado: conflito de conta, chave ou rotação pendente. Dados existentes preservados.")
+          }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          createdAlias?.let { qrFriendsCrypto.deleteKey(it) }
+          throw e
+        } catch (_: Exception) {
+          createdAlias?.let { qrFriendsCrypto.deleteKey(it) }
+          false
+        }
+      }
+      if (!restored) return@withContext BackupOperationOutcome.Failure("Backup rejeitado: conflito de dados, identidade, chave ou integridade. Dados existentes preservados.")
 
       activeAccountId.value = acctDto.accountId
       BackupOperationOutcome.Imported(
@@ -2716,19 +2968,80 @@ class LocalEcosystemRepository(
       )
     }
 
+  /** A remote confirmation is mandatory, including after timeout/restart.
+   * The existing Room status column persists the deletion phase without a schema change.
+   */
+  suspend fun deleteActiveAccountCompletely(): AccountDeletionOutcome = withContext(Dispatchers.IO) {
+    val accountId = activeAccountId.value ?: return@withContext AccountDeletionOutcome.NotCompleted("Nenhuma conta autenticada.")
+    syncMutex.withLock {
+      if (activeAccountId.value != accountId) return@withLock AccountDeletionOutcome.NotCompleted("Conta ativa alterada.")
+      val account = database.accountDao().getById(accountId) ?: return@withLock AccountDeletionOutcome.NotCompleted("Conta não encontrada.")
+      if (account.remoteRegistrationStatus != RemoteRegistrationStatus.DELETION_CONFIRMED.name) {
+        if (!account.pendingRotationKeyAlias.isNullOrBlank()) return@withLock AccountDeletionOutcome.NotCompleted("Conclua a rotação pendente antes de excluir a conta.")
+        val alias = account.remoteKeyAlias?.takeIf { it.isNotBlank() }
+          ?: return@withLock AccountDeletionOutcome.NotCompleted("Identidade remota indisponível. Solicite a exclusão pelo canal de suporte; seus dados locais foram preservados.")
+        val publicKey = qrFriendsCrypto.getSec1Base64UrlOrNull(alias)
+        if (publicKey == null || publicKey != account.remotePublicKeyBase64) return@withLock AccountDeletionOutcome.NotCompleted("Chave vigente indisponível. Preserve seus dados e utilize o canal de suporte.")
+        val health = referralGateway.checkHealth().getOrNull()
+        if (health == null || health.status != "ok" || health.apiVersion !in setOf("1.3.2", "1.3.3") || health.schemaVersion != 2 || !health.githubReachable || health.storageDurableObject != "true") {
+          return@withLock AccountDeletionOutcome.NotCompleted("Exclusão remota indisponível neste momento. Nenhum dado local foi apagado.")
+        }
+        val marked = database.withTransaction {
+          val current = database.accountDao().getById(accountId) ?: return@withTransaction false
+          if (activeAccountId.value != accountId || current.referralId != account.referralId || current.remoteKeyAlias != alias || current.remotePublicKeyBase64 != publicKey || !current.pendingRotationKeyAlias.isNullOrBlank()) return@withTransaction false
+          database.accountDao().update(current.copy(remoteRegistrationStatus = RemoteRegistrationStatus.DELETION_PENDING.name))
+          true
+        }
+        if (!marked) return@withLock AccountDeletionOutcome.NotCompleted("Identidade alterada; retente a exclusão.")
+        when (val remote = referralGateway.deletePlayer(account.referralId, alias, "del-$accountId")) {
+          is RemoteDeleteOutcome.NotConfirmed -> return@withLock AccountDeletionOutcome.NotCompleted("${remote.message} Dados e chave locais preservados.")
+          is RemoteDeleteOutcome.Confirmed -> if (remote.userId != account.referralId) return@withLock AccountDeletionOutcome.NotCompleted("Confirmação de outra ID recusada.")
+        }
+        database.withTransaction {
+          val current = database.accountDao().getById(accountId) ?: error("Conta desapareceu durante exclusão.")
+          database.accountDao().update(current.copy(remoteRegistrationStatus = RemoteRegistrationStatus.DELETION_CONFIRMED.name))
+        }
+      }
+      // Only after durable remote confirmation. Retry local cleanup if process dies here.
+      val aliases = listOfNotNull(account.remoteKeyAlias, account.pendingRotationKeyAlias, qrFriendsCrypto.defaultAlias(accountId))
+        .filter { it.isNotBlank() }.distinct()
+      for (alias in aliases) {
+        qrFriendsCrypto.deleteKey(alias)
+        if (qrFriendsCrypto.hasKey(alias)) return@withLock AccountDeletionOutcome.NotCompleted("Exclusão remota confirmada; retome a limpeza da chave local.")
+      }
+      database.withTransaction {
+        clearAccountTables(accountId)
+        database.accountDao().deleteById(accountId)
+      }
+      if (activeAccountId.value == accountId) {
+        activeAccountId.value = null
+        _lastXpEvent.value = null
+        _remoteSyncPhase.value = RemoteSyncPhase.IDLE
+      }
+      AccountDeletionOutcome.Completed("Exclusão remota confirmada e dados desta conta removidos deste dispositivo. Backups externos não são apagados automaticamente.")
+    }
+  }
+
   suspend fun deleteActiveAccountLocally(): Boolean = withContext(Dispatchers.IO) {
+    // Only the explicitly isolated legacy test fixtures may exercise local-only deletion.
+    if (requireConfirmedRegistration) return@withContext false
     val accountId = activeAccountId.value ?: return@withContext false
-    val keyAlias = database.accountDao().getById(accountId)?.remoteKeyAlias
-    database.withTransaction {
-      clearAccountTables(accountId)
-      database.accountDao().deleteById(accountId)
+    syncMutex.withLock {
+      if (activeAccountId.value != accountId) return@withLock false
+      val account = database.accountDao().getById(accountId) ?: return@withLock false
+      database.withTransaction {
+        clearAccountTables(accountId)
+        database.accountDao().deleteById(accountId)
+      }
+      listOfNotNull(account.remoteKeyAlias, account.pendingRotationKeyAlias, qrFriendsCrypto.defaultAlias(accountId))
+        .filter { it.isNotBlank() }.distinct().forEach { qrFriendsCrypto.deleteKey(it) }
+      if (activeAccountId.value == accountId) {
+        activeAccountId.value = null
+        _lastXpEvent.value = null
+        _remoteSyncPhase.value = RemoteSyncPhase.IDLE
+      }
+      true
     }
-    if (!keyAlias.isNullOrBlank()) {
-      qrFriendsCrypto.deleteKey(keyAlias)
-    }
-    qrFriendsCrypto.deleteKey(qrFriendsCrypto.defaultAlias(accountId))
-    activeAccountId.value = null
-    true
   }
 
   private suspend fun clearAccountTables(accountId: String) {
@@ -2740,15 +3053,15 @@ class LocalEcosystemRepository(
     database.achievementDao().deleteByAccount(accountId)
     database.storeInventoryDao().deleteByAccount(accountId)
     database.adRewardDao().deleteByAccount(accountId)
-    database.referralDao().deleteRelatedToAccount(accountId)
+    database.referralDao().deleteByOwner(accountId)
     database.referralEventDao().deleteByAccount(accountId)
     database.notificationDao().deleteByAccount(accountId)
   }
 
   private suspend fun buildBackupSnapshot(accountId: String): LocalBackupSnapshot {
     val acct = database.accountDao().getById(accountId) ?: error("Conta não encontrada")
-    val wal = database.walletDao().getWallet(accountId) ?: error("Carteira não encontrada")
-    check(acct.pendingRotationKeyAlias.isNullOrBlank())
+    val wal = verifiedWallet(accountId) ?: error("Carteira não encontrada ou integridade inválida")
+    check(acct.pendingRotationKeyAlias.isNullOrBlank() && !acct.remoteRegistrationStatus.isDeletionInProgress())
     return LocalBackupSnapshot(
       schemaVersion = 2,
       exportedAtEpochMs = nowEpochMsProvider(),
@@ -2789,7 +3102,7 @@ class LocalEcosystemRepository(
       receipts = database.receiptDao().listByAccount(accountId).map {
         BackupReceiptDto(
           id = it.id,
-          accessKey = it.accessKey,
+          accessKey = requireNotNull(revealFiscalKey(it.accessKey, it.accessKeyHash)) { "Chave fiscal indisponível." },
           accessKeyHash = it.accessKeyHash,
           merchantName = it.merchantName,
           merchantCategory = it.merchantCategory,

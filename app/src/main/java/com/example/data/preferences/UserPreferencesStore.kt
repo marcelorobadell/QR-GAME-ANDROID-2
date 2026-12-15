@@ -1,5 +1,6 @@
 package com.example.data.preferences
 
+import com.example.BuildConfig
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -16,7 +17,7 @@ import kotlinx.coroutines.flow.map
 import java.io.IOException
 
 private val Context.qrCashDataStore: DataStore<Preferences> by preferencesDataStore(
-  name = "qr_cash_game_prefs",
+  name = if (BuildConfig.QR_FRIENDS_STAGING) "qr_cash_staging_game_prefs" else "qr_cash_game_prefs",
   corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 

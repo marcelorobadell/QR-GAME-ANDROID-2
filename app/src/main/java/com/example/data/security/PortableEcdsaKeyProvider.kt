@@ -1,5 +1,6 @@
 package com.example.data.security
 
+import com.example.BuildConfig
 import android.content.Context
 import android.util.AtomicFile
 import java.io.File
@@ -55,7 +56,9 @@ internal object PortableEcdsaKeyCodec {
  * Portable keys are encrypted at rest by a non-exportable AES key.
  */
 class PortableEcdsaKeyProvider(context: Context) : EcdsaKeyProvider {
-  private val directory = File(context.noBackupFilesDir, "qr-friends-keys")
+  private val directory = File(context.noBackupFilesDir, if (BuildConfig.QR_FRIENDS_STAGING) "qr-friends-staging-keys" else "qr-friends-keys")
+  private val wrappingAlias = if (BuildConfig.QR_FRIENDS_STAGING) "qr_friends_staging_wrap_v1" else "qr_friends_portable_wrap_v1"
+  private fun legacyAlias(alias: String) = if (BuildConfig.QR_FRIENDS_STAGING) "staging_$alias" else alias
   private val legacy = AndroidKeyStoreEcdsaKeyProvider()
   private val wrapping = AndroidKeyStoreSecretKeyProvider()
   override val supportsPortableKeys = true
@@ -67,7 +70,7 @@ class PortableEcdsaKeyProvider(context: Context) : EcdsaKeyProvider {
     val encrypted = file(alias).readFully()
     require(encrypted.size in 29..4096)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.DECRYPT_MODE, wrapping.getOrCreateAesKey("qr_friends_portable_wrap_v1"),
+    cipher.init(Cipher.DECRYPT_MODE, wrapping.getOrCreateAesKey(wrappingAlias),
       GCMParameterSpec(128, encrypted.copyOfRange(0, 12)))
     cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
     val plain = cipher.doFinal(encrypted.copyOfRange(12, encrypted.size))
@@ -77,7 +80,7 @@ class PortableEcdsaKeyProvider(context: Context) : EcdsaKeyProvider {
   private fun write(alias: String, pair: KeyPair) {
     check(directory.isDirectory || directory.mkdirs())
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.ENCRYPT_MODE, wrapping.getOrCreateAesKey("qr_friends_portable_wrap_v1"))
+    cipher.init(Cipher.ENCRYPT_MODE, wrapping.getOrCreateAesKey(wrappingAlias))
     cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
     require(cipher.iv.size == 12)
     val plain = PortableEcdsaKeyCodec.encode(pair).toByteArray(Charsets.UTF_8)
@@ -88,10 +91,10 @@ class PortableEcdsaKeyProvider(context: Context) : EcdsaKeyProvider {
     catch (e: Exception) { atomic.failWrite(stream); throw e }
   }
   @Synchronized override fun hasKey(alias: String): Boolean =
-    if (exists(alias)) runCatching { read(alias); true }.getOrDefault(false) else legacy.hasKey(alias)
+    if (exists(alias)) runCatching { read(alias); true }.getOrDefault(false) else legacy.hasKey(legacyAlias(alias))
   @Synchronized override fun getOrCreateKeyPair(alias: String): PublicKey {
     if (exists(alias)) return read(alias).public
-    if (legacy.hasKey(alias)) return legacy.getOrCreateKeyPair(alias)
+    if (legacy.hasKey(legacyAlias(alias))) return legacy.getOrCreateKeyPair(legacyAlias(alias))
     val pair = KeyPairGenerator.getInstance("EC").apply {
       initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
     }.generateKeyPair()
@@ -99,9 +102,9 @@ class PortableEcdsaKeyProvider(context: Context) : EcdsaKeyProvider {
     return pair.public
   }
   @Synchronized override fun getPublicKey(alias: String): PublicKey? =
-    if (exists(alias)) runCatching { read(alias).public }.getOrNull() else legacy.getPublicKey(alias)
+    if (exists(alias)) runCatching { read(alias).public }.getOrNull() else legacy.getPublicKey(legacyAlias(alias))
   @Synchronized override fun signSha256WithEcdsaDer(alias: String, data: ByteArray): ByteArray {
-    if (!exists(alias)) return legacy.signSha256WithEcdsaDer(alias, data)
+    if (!exists(alias)) return legacy.signSha256WithEcdsaDer(legacyAlias(alias), data)
     return Signature.getInstance("SHA256withECDSA").run {
       initSign(read(alias).private); update(data); sign()
     }
@@ -112,12 +115,12 @@ class PortableEcdsaKeyProvider(context: Context) : EcdsaKeyProvider {
     val pair = PortableEcdsaKeyCodec.decode(encoded)
     val existing = getPublicKey(alias)
     if (existing != null) return existing.encoded.contentEquals(pair.public.encoded)
-    if (exists(alias) || legacy.hasKey(alias)) return false
+    if (exists(alias) || legacy.hasKey(legacyAlias(alias))) return false
     write(alias, pair)
     return true
   }
   @Synchronized override fun deleteKey(alias: String) {
     file(alias).delete()
-    legacy.deleteKey(alias)
+    legacy.deleteKey(legacyAlias(alias))
   }
 }

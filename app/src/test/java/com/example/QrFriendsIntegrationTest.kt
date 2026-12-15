@@ -312,7 +312,7 @@ class QrFriendsIntegrationTest {
     }
 
     val gateway = QrFriendsApiGateway(crypto = crypto, transport = transport, moshi = moshi, nowEpochSecondsProvider = { 1760000000L })
-    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi)
+    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi, requireConfirmedRegistration = false)
 
     try {
       runBlocking {
@@ -460,7 +460,7 @@ class QrFriendsIntegrationTest {
     }
 
     val gateway = QrFriendsApiGateway(crypto = crypto, transport = transport, moshi = moshi, nowEpochSecondsProvider = { clock })
-    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi)
+    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi, requireConfirmedRegistration = false)
 
     try {
       runBlocking {
