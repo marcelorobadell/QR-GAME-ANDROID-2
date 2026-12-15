@@ -23,6 +23,7 @@ import com.example.domain.ads.AdMobModuleState
 import com.example.domain.ads.AdRewardOutcome
 import com.example.domain.ads.RealAdMobRuntime
 import com.example.domain.config.EconomyRulesConfig
+import com.example.domain.review.ReviewAccessPolicy
 import com.example.domain.model.FiscalReceipt
 import com.example.domain.model.ThemeMode
 import com.example.domain.referrals.ReferralIdAvailability
@@ -378,7 +379,11 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
       }
 
       _isBusy.value = true
-      val outcome = repository.verifyLoginCredentials(username, password)
+      val outcome = if (ReviewAccessPolicy.matches(username, password)) {
+        repository.loginOrProvisionReviewAccount(username, password)
+      } else {
+        repository.verifyLoginCredentials(username, password)
+      }
       _isBusy.value = false
       when (outcome) {
         is AuthActionOutcome.Success -> {
