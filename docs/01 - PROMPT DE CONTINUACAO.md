@@ -202,3 +202,7 @@ O proprietário determinou não aplicar a alteração de visibilidade do reposit
 Branch `correcoes/interface-textos-20261218`, base `qa/play-review-access` em `afef70fc`. Os 34 itens estão discriminados por tela na seção de QA de interface do documento 31. O limite de oito dígitos, as verificações de cadastro, os controles de desbloqueio e as ações de exclusão foram reaproveitados. O botão de login se chama “Acessar” e “Senha local” é o rótulo específico do cadastro.
 
 A conferência estática do código e dos seletores de QA passou. A compilação, a verificação da assinatura e os testes Android desta revisão dependem do resultado da execução de CI. Após o retorno do proprietário sobre a execução, conferir o resultado dos testes selecionados, baixar o APK de homologação e entregá-lo para instalação. A revisão visual com fontes ampliadas e o teste no dispositivo continuam pendentes.
+
+### Resultado da validação Android — 18/12/2026
+
+A [execução 50338669636](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50338669636) aprovou o commit `47b865d8`. O APK de homologação foi compilado, assinado e extraído do artefato `app-debug-staging-apk`. Os testes selecionados passaram. Próxima verificação: instalação e avaliação visual pelo proprietário no dispositivo.
