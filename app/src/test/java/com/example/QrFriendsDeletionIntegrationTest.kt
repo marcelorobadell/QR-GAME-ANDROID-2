@@ -102,6 +102,7 @@ class QrFriendsDeletionIntegrationTest {
     assertTrue(compatible.checkHealth().isSuccess)
   }
 
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
   @Test fun remoteTimeoutPreservesIdentityAndRetryCleansOnlyConfirmedAccount() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
@@ -132,7 +133,8 @@ class QrFriendsDeletionIntegrationTest {
       }
     })
     val vault = LocalCryptoVault(InMemoryTestSecretKeyProvider(), moshi)
-    val repo = LocalEcosystemRepository(db, vault, qrFriendsCrypto = crypto, referralGateway = gw, moshi = moshi)
+    val photos = ProfilePhotoStore(context)
+    val repo = LocalEcosystemRepository(db, vault, qrFriendsCrypto = crypto, referralGateway = gw, moshi = moshi, profilePhotos = photos)
     try {
       val target = repo.registerAccount("test.delete", "Teste A", "SecurePass#123", "0181") as AuthActionOutcome.Success
       val keep = repo.registerAccount("test.keep", "Teste B", "SecurePass#123", "0182") as AuthActionOutcome.Success
@@ -140,15 +142,27 @@ class QrFriendsDeletionIntegrationTest {
       val keepWallet = db.walletDao().getWallet(keep.accountId)
       val alias = requireNotNull(db.accountDao().getById(target.accountId)?.remoteKeyAlias)
       repo.setActiveAccountId(target.accountId)
+      val source = java.io.File.createTempFile("perfil-", ".png", context.cacheDir)
+      val image = android.graphics.Bitmap.createBitmap(1600, 900, android.graphics.Bitmap.Config.ARGB_8888)
+      source.outputStream().use { assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+      repo.saveProfilePhoto(target.accountId, android.net.Uri.fromFile(source))
+      assertTrue(source.delete())
+      val saved = requireNotNull(ProfilePhotoStore(context).read(target.accountId))
+      assertTrue(maxOf(saved.width, saved.height) in 1..768)
+      assertNull(photos.read(keep.accountId))
+      photos.write(keep.accountId, saved)
       assertTrue(repo.deleteActiveAccountCompletely() is AccountDeletionOutcome.NotCompleted)
+      assertNotNull(photos.read(target.accountId))
       assertEquals(RemoteRegistrationStatus.DELETION_PENDING.name, db.accountDao().getById(target.accountId)?.remoteRegistrationStatus)
       assertTrue(crypto.hasKey(alias))
       assertNotNull(db.walletDao().getWallet(target.accountId))
       assertTrue(repo.registerActiveAccountRemotely() is RemoteSyncTriggerOutcome.Failed)
       failDeletion = false
-      val restarted = LocalEcosystemRepository(db, vault, qrFriendsCrypto = crypto, referralGateway = gw, moshi = moshi)
+      val restarted = LocalEcosystemRepository(db, vault, qrFriendsCrypto = crypto, referralGateway = gw, moshi = moshi, profilePhotos = photos)
       restarted.setActiveAccountId(target.accountId)
       assertTrue(restarted.deleteActiveAccountCompletely() is AccountDeletionOutcome.Completed)
+      assertNull(photos.read(target.accountId))
+      assertNotNull(photos.read(keep.accountId))
       assertNull(db.accountDao().getById(target.accountId))
       assertNull(db.walletDao().getWallet(target.accountId))
       assertFalse(crypto.hasKey(alias))

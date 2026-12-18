@@ -206,3 +206,7 @@ A conferência estática do código e dos seletores de QA passou. A compilação
 ### Resultado da validação Android — 18/12/2026
 
 A [execução 50338669636](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50338669636) aprovou o commit `47b865d8`. O APK de homologação foi compilado, assinado e extraído do artefato `app-debug-staging-apk`. Os testes selecionados passaram. Próxima verificação: instalação e avaliação visual pelo proprietário no dispositivo.
+
+### Segunda revisão no dispositivo — sete anotações
+
+Sobre o APK do commit `47b865d8`, o proprietário solicitou o rótulo **Senha**, aceite legível, foto privada por conta e ajustes de texto em Suporte e QR Wallet. Alterações registradas no documento 31. A execução 50338669636 segue como referência para as partes preservadas. O novo APK deve ser obtido na execução desta revisão após o aviso do proprietário. Pendentes o resultado dos testes Android e a conferência em aparelho.

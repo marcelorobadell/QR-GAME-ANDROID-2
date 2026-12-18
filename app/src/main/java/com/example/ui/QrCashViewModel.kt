@@ -510,6 +510,14 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     launchSafe { preferencesStore.setSoundEffectsEnabled(enabled) }
   }
 
+  suspend fun readProfilePhoto(accountId: String) = repository.readProfilePhoto(accountId)
+
+  suspend fun saveProfilePhoto(accountId: String, uri: android.net.Uri) {
+    val session = localAuthStore.currentSession()
+    check(session.isReadyAndUnlocked && session.activeAccountId == accountId)
+    repository.saveProfilePhoto(accountId, uri)
+  }
+
   fun updateProfile(displayName: String, handle: String) {
     launchSafe {
       val ok = repository.updateProfile(displayName, handle)

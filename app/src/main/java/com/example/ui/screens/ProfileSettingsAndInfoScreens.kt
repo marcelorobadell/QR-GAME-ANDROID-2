@@ -115,6 +115,8 @@ fun ProfileScreen(
   isBusy: Boolean,
   pendingBackupEnvelopeJson: String?,
   onUpdateProfile: (String, String) -> Unit,
+  readPhoto: suspend (String) -> android.graphics.Bitmap?,
+  savePhoto: suspend (String, Uri) -> Unit,
   onLockSession: () -> Unit,
   onSignOut: () -> Unit,
   onPrepareBackupExport: (String) -> Unit,
@@ -129,6 +131,7 @@ fun ProfileScreen(
   val colors = QrCashThemeTokens.colors
   val currentTier = ecosystem.levels.firstOrNull { it.level == ecosystem.profile.level } ?: ecosystem.levels.first()
 
+  var photoOptions by remember(authSession.activeAccountId) { mutableStateOf(false) }
   var showEditModal by remember { mutableStateOf(false) }
   var showExportBackupModal by remember { mutableStateOf(false) }
   var restoreEnvelopeJson by remember { mutableStateOf<String?>(null) }
@@ -243,7 +246,14 @@ fun ProfileScreen(
       item {
         GlassVaultSurface(accentColor = Color(currentTier.primaryHex)) {
           Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            QrLevelEmblem(tier = currentTier, size = 86.dp)
+            val accountId = authSession.activeAccountId
+            if (authSession.isReadyAndUnlocked && accountId != null && accountId == ecosystem.profile.accountId) {
+              androidx.compose.runtime.key(accountId) {
+                ProfilePhotoFrame(accountId, currentTier, readPhoto, savePhoto, onShowFeedback, photoOptions) { photoOptions = it }
+              }
+            } else {
+              QrLevelEmblem(tier = currentTier, size = 86.dp)
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Text(ecosystem.profile.displayName, style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
             Text(
@@ -252,7 +262,11 @@ fun ProfileScreen(
               color = colors.textSecondary,
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Surface(shape = RoundedCornerShape(50), color = colors.cyanNeon.copy(alpha = 0.16f)) {
+            Surface(
+              modifier = Modifier.clickable(enabled = authSession.isReadyAndUnlocked && accountId == ecosystem.profile.accountId) { photoOptions = true },
+              shape = RoundedCornerShape(50),
+              color = colors.cyanNeon.copy(alpha = 0.16f),
+            ) {
               Text(
                 text = "${ecosystem.profile.activeFrameName} • Nível ${currentTier.name}",
                 style = MaterialTheme.typography.labelSmall,
@@ -1242,8 +1256,8 @@ fun SupportScreen(
         val questions = listOf(
           "Como acumular QR-COIN?" to "Use a opção Escanear para ler notas fiscais elegíveis.",
           "Qual é a taxa de conversão?" to "${ExactEconomyMath.formatInteger(EconomyRulesConfig.QR_COIN_PER_USD_UNIT)} QR-COIN equivalem a 1 U\$-D.",
-          "Onde ficam meus dados?" to "Sua carteira e suas notas ficam no aparelho. Você pode exportar um backup protegido por senha no Perfil.",
-          "Posso trocar QR-XP por U\$-D ou dinheiro?" to "QR-XP serve para avançar em níveis e conquistas. Na QR Store, use U\$-D.",
+          "Onde ficam meus dados?" to "Sua carteira e suas notas ficam guardadas por segurança no seu aparelho, como em uma carteira de hardware. Você pode exportar um backup protegido por senha no Perfil.",
+          "Posso trocar QR-XP por U\$-D?" to "QRXP serve para avançar em níveis e conquistas.",
         )
         questions.forEach { (question, answer) ->
           Spacer(Modifier.height(12.dp))

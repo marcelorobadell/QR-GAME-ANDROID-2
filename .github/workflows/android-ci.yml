@@ -124,10 +124,9 @@ jobs:
         if: success() && github.ref == 'refs/heads/correcoes/interface-textos-20261218'
         run: >-
           ./gradlew :app:testDebugUnitTest
-          --tests 'com.example.QrFriendsIntegrationTest.21*'
-          --tests 'com.example.QrXpAndTechFoundationTest.auth gate*'
-          --tests 'com.example.OnlineRegistrationPolicyTest'
-          --tests 'com.example.EconomyGamificationAndFriendsTest'
+          --tests 'com.example.QrFriendsIntegrationTest.21a*'
+          --tests 'com.example.QrFriendsIntegrationTest.21e*'
+          --tests 'com.example.QrFriendsDeletionIntegrationTest.remoteTimeoutPreservesIdentityAndRetryCleansOnlyConfirmedAccount'
           --stacktrace
 
       - name: Run Full Unit & Robolectric Test Suite

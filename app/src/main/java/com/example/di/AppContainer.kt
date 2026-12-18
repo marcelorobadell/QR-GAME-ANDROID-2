@@ -79,6 +79,7 @@ class AppContainer(context: Context) {
   val ecosystemRepository: LocalEcosystemRepository by lazy {
     LocalEcosystemRepository(
       database = database,
+      profilePhotos = com.example.data.local.ProfilePhotoStore(appContext),
       cryptoVault = cryptoVault,
       qrFriendsCrypto = qrFriendsCrypto,
       referralGateway = referralGateway,

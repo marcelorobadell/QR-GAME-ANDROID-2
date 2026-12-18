@@ -187,6 +187,7 @@ class LocalEcosystemRepository(
   private val requireConfirmedRegistration: Boolean = true,
   // AppContainer enables this for the real application; old isolated fixtures model legacy API contracts.
   private val requirePrivacyReconciliation: Boolean = false,
+  private val profilePhotos: ProfilePhotoStore? = null,
 ) {
   private val activeAccountId = MutableStateFlow<String?>(null)
   private val _lastXpEvent = MutableStateFlow<QrXpMicrointeractionEvent?>(null)
@@ -794,6 +795,21 @@ class LocalEcosystemRepository(
 
   suspend fun getAccountSummary(accountId: String): LocalAccountEntity? = withContext(Dispatchers.IO) {
     database.accountDao().getById(accountId)
+  }
+
+  suspend fun readProfilePhoto(accountId: String): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+    if (accountId == activeAccountId.value) profilePhotos?.read(accountId) else null
+  }
+
+  suspend fun saveProfilePhoto(accountId: String, uri: android.net.Uri) = withContext(Dispatchers.IO) {
+    val store = checkNotNull(profilePhotos)
+    val image = store.thumbnail(uri)
+    syncMutex.withLock {
+      check(accountId == activeAccountId.value)
+      val account = checkNotNull(database.accountDao().getById(accountId))
+      check(!account.remoteRegistrationStatus.isDeletionInProgress())
+      store.write(accountId, image)
+    }
   }
 
   suspend fun updateProfile(displayName: String, handle: String): Boolean = withContext(Dispatchers.IO) {
@@ -3053,6 +3069,7 @@ class LocalEcosystemRepository(
         qrFriendsCrypto.deleteKey(alias)
         if (qrFriendsCrypto.hasKey(alias)) return@withLock AccountDeletionOutcome.NotCompleted("Exclusão remota confirmada; retome a remoção da chave do aparelho.")
       }
+      profilePhotos?.delete(accountId)
       database.withTransaction {
         clearAccountTables(accountId)
         database.accountDao().deleteById(accountId)
@@ -3073,6 +3090,7 @@ class LocalEcosystemRepository(
     syncMutex.withLock {
       if (activeAccountId.value != accountId) return@withLock false
       val account = database.accountDao().getById(accountId) ?: return@withLock false
+      profilePhotos?.delete(accountId)
       database.withTransaction {
         clearAccountTables(accountId)
         database.accountDao().deleteById(accountId)

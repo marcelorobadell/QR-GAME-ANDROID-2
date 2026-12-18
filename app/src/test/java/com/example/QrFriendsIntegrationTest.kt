@@ -781,6 +781,7 @@ class QrFriendsIntegrationTest {
       }
     }
 
+    composeRule.onNodeWithText("Senha", substring = false).performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Mostrar senha").performScrollTo().performClick()
     composeRule.onNodeWithContentDescription("Ocultar senha").performClick()
     val submit = composeRule.onNodeWithTag("auth_submit_btn")
@@ -797,6 +798,24 @@ class QrFriendsIntegrationTest {
     assertEquals("0042", checkedId)
     composeRule.onNodeWithTag("auth_id_check_status").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithText("Indicador #0001 válido no QR Friends.").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `21e_profile_frame_opens_photo_choice_and_allows_cancel`() {
+    composeRule.setContent {
+      QrCashTheme {
+        val options = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        com.example.ui.screens.ProfilePhotoFrame(
+          accountId = "profile-test", tier = EconomyRulesConfig.levelTiers.first(),
+          readPhoto = { null }, savePhoto = { _, _ -> error("Seleção cancelada") },
+          onShowFeedback = {}, showOptions = options.value, onShowOptions = { options.value = it },
+        )
+      }
+    }
+    composeRule.onNodeWithContentDescription("Foto do perfil").performClick()
+    composeRule.onNodeWithText("Adicionar foto").assertIsDisplayed()
+    composeRule.onNodeWithText("Cancelar").performClick()
+    composeRule.onNodeWithText("Adicionar foto").assertDoesNotExist()
   }
 
   @Test

@@ -217,3 +217,14 @@ Histórico detalhado: docs/10, 11, 14, 20, 22, 27, 28, 29, 30. Reabrir somente f
 ### Resultado da validação Android — 18/12/2026
 
 A [execução 50338669636](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50338669636) concluiu o job Android com sucesso no commit `47b865d8`. Passaram a compilação debug, a verificação da assinatura, a inspeção do pacote e do alinhamento e os testes selecionados acima. A suíte completa permaneceu coberta pela referência da base para o código preservado. O arquivo ZIP baixado corresponde ao digest do GitHub e o APK extraído passou na verificação de integridade. APK de homologação: 30.266.756 bytes, SHA-256 `44a63ac4993df8dbbadbff051fc5f3ef29714d8f479e74719c0924642d19a31f`. Instalação e revisão visual no dispositivo continuam pendentes.
+
+### Segunda revisão — cadastro, foto, suporte e carteira
+
+| Anotações | Alteração e verificação |
+| --- | --- |
+| 01–02 | O rótulo no cadastro é Senha. O aceite mantém a mesma validação e usa branco sobre azul-escuro nos dois temas. Conferência de texto e contraste calculado de 15,53:1. |
+| 03 | O toque no emblema ou no nome da moldura oferece Adicionar foto ou Trocar foto. O seletor do Android fornece uma imagem, que é reduzida, orientada e salva como JPEG privado da conta. A imagem original pode ser removida após a cópia. A foto fica fora da sincronização e dos backups exportados. Na exclusão integral, a limpeza da imagem ocorre após a confirmação do QR Friends. Nenhuma migração de banco. |
+| 04–06 | A resposta sobre os dados usa a comparação com carteira de hardware solicitada e mantém a instrução do backup. A pergunta de QR-XP termina em U$-D e a resposta menciona somente níveis e conquistas. |
+| 07 | O texto sobre o marco explica que QR-Coin pode ser trocada por U$-D e mantém a observação sobre o marco de 500 U$-D. Sem alteração nas regras de conversão. |
+
+**Verificação.** Conferidos os textos, o cálculo de contraste, as ligações de interface, a seleção de testes no YAML e o diff. Reaproveitada a [execução anterior aprovada](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50338669636) para os fluxos preservados. O CI desta revisão seleciona o teste de cadastro, o de abertura/cancelamento da opção de foto e o de persistência, isolamento e exclusão com tentativa repetida. Aguardam resultado a compilação, a assinatura e esses testes. A escolha de uma foto pela galeria e a aparência final dependem de conferência no dispositivo.

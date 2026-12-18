@@ -431,7 +431,7 @@ fun WalletScreen(
 
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Economia virtual exclusivamente interna: U\$-D é a moeda própria do jogo (sem equivalência em dinheiro real, saques ou PIX) e pode ser utilizada na QR Store. A finalidade oficial do marco de 500 U\$-D aguarda definição da gestão do produto.",
+            text = "Economia: QR-Coin é a moeda própria do jogo e pode ser trocada por U\$-D. A finalidade oficial do marco de 500 U\$-D aguarda definição da gestão do produto.",
             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
             color = colors.textSecondary,
           )

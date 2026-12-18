@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.ui.text.input.VisualTransformation
@@ -333,7 +335,7 @@ fun AuthGateScreen(
           OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text(if (isRegisterMode) "Senha local" else "Senha") },
+            label = { Text("Senha") },
             singleLine = true,
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
@@ -494,16 +496,29 @@ fun AuthGateScreen(
               Text(PrivacyNotice.combinedTitle)
             }
             Row(
-              modifier = Modifier.fillMaxWidth().toggleable(
-                value = acceptedTerms,
-                role = Role.Checkbox,
-                onValueChange = { acceptedTerms = it },
-              ).minimumInteractiveComponentSize().testTag("auth_accept_terms"),
+              modifier = Modifier.fillMaxWidth()
+                .background(Color(0xFF18243A), RoundedCornerShape(12.dp))
+                .toggleable(
+                  value = acceptedTerms,
+                  role = Role.Checkbox,
+                  onValueChange = { acceptedTerms = it },
+                )
+                .minimumInteractiveComponentSize()
+                .testTag("auth_accept_terms")
+                .padding(10.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Checkbox(checked = acceptedTerms, onCheckedChange = null)
+              Checkbox(
+                checked = acceptedTerms,
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(
+                  uncheckedColor = Color.White,
+                  checkedColor = Color(0xFF007A57),
+                  checkmarkColor = Color.White,
+                ),
+              )
               Spacer(Modifier.width(8.dp))
-              Text("Li e aceito os termos de utilização e a política de privacidade.")
+              Text("Li e aceito os termos de utilização e a política de privacidade.", color = Color.White)
             }
           }
           Spacer(modifier = Modifier.height(14.dp))
