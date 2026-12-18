@@ -81,7 +81,7 @@ object EconomyRulesConfig {
     MissionItem(
       id = "mis-2",
       title = "Rota de Supermercado",
-      description = "Registre 5 compras válidas na sua conta local.",
+      description = "Registre 5 compras válidas.",
       category = MissionCategory.WEEKLY,
       progressCurrent = 0,
       progressTarget = 5,
@@ -136,7 +136,7 @@ object EconomyRulesConfig {
     RewardOffer(
       id = "rew-1",
       title = "Semana Supermercados +50% QR-XP",
-      partnerName = "Campanha Interna Local",
+      partnerName = "Campanha do jogo",
       origin = RewardOrigin.CAMPAIGN,
       eligibilityRule = "Notas fiscais de supermercados acima de R$ 80,00.",
       validityLabel = "Regra vigente $RULE_VERSION",

@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,7 +34,15 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.example.domain.config.PrivacyNotice
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,7 +52,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -96,7 +101,6 @@ fun AuthGateScreen(
   onValidateReferrerId: (referrerId: String, ownId: String?) -> Unit = { _, _ -> },
   onClearReferrerCheckState: () -> Unit = {},
   onRestoreBackup: (envelopeJson: String, passphrase: String) -> Unit,
-  onNavigateLegalOrSupport: (String) -> Unit,
   onShowFeedback: (String) -> Unit,
 ) {
   val context = LocalContext.current
@@ -104,6 +108,9 @@ fun AuthGateScreen(
   val isLockedSession = authSession.hasActiveAccount && !authSession.isSessionUnlocked
 
   var isRegisterMode by remember(hasRegisteredAccount) { mutableStateOf(!hasRegisteredAccount) }
+  var passwordVisible by remember(isRegisterMode, isLockedSession) { mutableStateOf(false) }
+  var acceptedTerms by remember(isRegisterMode) { mutableStateOf(false) }
+  var showTerms by remember(isRegisterMode) { mutableStateOf(false) }
   var username by remember { mutableStateOf("") }
   var displayName by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
@@ -168,9 +175,9 @@ fun AuthGateScreen(
       )
       Text(
         text = if (isLockedSession) {
-          "Cofre Local Bloqueado • Autenticação Obrigatória"
+          "Desbloqueie o cofre para continuar"
         } else {
-          "Acesso Local-First • Economia Virtual Protegida"
+          "Acesse sua conta ou crie uma para começar"
         },
         style = MaterialTheme.typography.bodyMedium,
         color = colors.cyanNeon,
@@ -190,7 +197,7 @@ fun AuthGateScreen(
           }
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "Por segurança, o acesso à carteira, scanner, loja e histórico exige desbloqueio local.",
+            text = "Por segurança, o acesso à carteira, scanner, loja e histórico exige o desbloqueio da conta.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -198,9 +205,17 @@ fun AuthGateScreen(
           OutlinedTextField(
             value = unlockPassword,
             onValueChange = { unlockPassword = it },
-            label = { Text("Senha local da conta") },
+            label = { Text("Senha") },
             singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+              IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                Icon(
+                  if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                  contentDescription = if (passwordVisible) "Ocultar senha" else "Mostrar senha",
+                )
+              }
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier
               .fillMaxWidth()
@@ -266,12 +281,24 @@ fun AuthGateScreen(
               selected = !isRegisterMode,
               onClick = { isRegisterMode = false },
               label = { Text("Entrar") },
+              colors = FilterChipDefaults.filterChipColors(
+                containerColor = colors.emeraldCredit.copy(alpha = 0.12f),
+                labelColor = colors.textPrimary,
+                selectedContainerColor = colors.emeraldCredit,
+                selectedLabelColor = Color(0xFF102019),
+              ),
               modifier = Modifier.testTag("auth_tab_login"),
             )
             FilterChip(
               selected = isRegisterMode,
               onClick = { isRegisterMode = true },
-              label = { Text("Criar Conta Local") },
+              label = { Text("Criar conta") },
+              colors = FilterChipDefaults.filterChipColors(
+                containerColor = Color(0xFFF29437).copy(alpha = 0.12f),
+                labelColor = colors.textPrimary,
+                selectedContainerColor = Color(0xFFF29437),
+                selectedLabelColor = Color(0xFF102019),
+              ),
               modifier = Modifier.testTag("auth_tab_register"),
             )
           }
@@ -294,7 +321,7 @@ fun AuthGateScreen(
           OutlinedTextField(
             value = username,
             onValueChange = { username = it.filter { ch -> ch.isLetterOrDigit() || ch == '.' || ch == '_' || ch == '@' }.take(28) },
-            label = { Text("Usuário local (ex.: rafael.mendes)") },
+            label = { Text("Usuário") },
             singleLine = true,
             modifier = Modifier
               .fillMaxWidth()
@@ -306,9 +333,17 @@ fun AuthGateScreen(
           OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text("Senha local (mín. ${EconomyRulesConfig.MIN_PASSWORD_LENGTH} caracteres)") },
+            label = { Text(if (isRegisterMode) "Senha local" else "Senha") },
             singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+              IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                Icon(
+                  if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                  contentDescription = if (passwordVisible) "Ocultar senha" else "Mostrar senha",
+                )
+              }
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier
               .fillMaxWidth()
@@ -412,8 +447,7 @@ fun AuthGateScreen(
                     onClearReferrerCheckState()
                   }
                 },
-                label = { Text("ID do indicador (opcional, 4–8 dígitos)") },
-                placeholder = { Text("Ex.: 0042") },
+                label = { Text("ID do indicador") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier
@@ -456,14 +490,20 @@ fun AuthGateScreen(
           }
 
           if (isRegisterMode) {
-            Text(
-              "Antes de criar a conta: sua ID numérica, chave pública, indicação e datas poderão constar em registro público QR Friends no GitHub. Não use CPF ou telefone como ID. Senha, notas e saldos permanecem locais.",
-              style = MaterialTheme.typography.bodySmall,
-              color = colors.textSecondary,
-              modifier = Modifier.fillMaxWidth().testTag("auth_public_registry_notice"),
-            )
-            TextButton(onClick = { onNavigateLegalOrSupport("privacy") }) {
-              Text("Consultar Política de Privacidade")
+            TextButton(onClick = { showTerms = true }) {
+              Text(PrivacyNotice.combinedTitle)
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth().toggleable(
+                value = acceptedTerms,
+                role = Role.Checkbox,
+                onValueChange = { acceptedTerms = it },
+              ).minimumInteractiveComponentSize().testTag("auth_accept_terms"),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Checkbox(checked = acceptedTerms, onCheckedChange = null)
+              Spacer(Modifier.width(8.dp))
+              Text("Li e aceito os termos de utilização e a política de privacidade.")
             }
           }
           Spacer(modifier = Modifier.height(14.dp))
@@ -481,7 +521,7 @@ fun AuthGateScreen(
                 onLogin(username, password)
               }
             },
-            enabled = !isBusy,
+            enabled = !isBusy && (!isRegisterMode || acceptedTerms),
             modifier = Modifier
               .fillMaxWidth()
               .height(54.dp)
@@ -500,7 +540,7 @@ fun AuthGateScreen(
               )
               Spacer(modifier = Modifier.width(8.dp))
               Text(
-                text = if (isRegisterMode) "Criar Conta" else "Entrar na Conta Local",
+                text = if (isRegisterMode) "Criar conta" else "Acessar",
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -528,41 +568,15 @@ fun AuthGateScreen(
         }
       }
 
-      // Honest Local-First persistence & QR Friends registry disclosure
-      Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = colors.goldPrimary.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, colors.goldPrimary.copy(alpha = 0.42f)),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.padding(14.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = colors.goldPrimary, modifier = Modifier.size(20.dp))
-          Spacer(modifier = Modifier.width(10.dp))
-          Text(
-            text = "Arquitetura Local-First + QR Friends: usuário, senha (PBKDF2), carteira, notas fiscais e saldos ficam apenas neste aparelho (exporte Backup Criptografado no Perfil). Sua ID numérica, chave pública ECDSA e indicação opcional são enviadas ao registro QR Friends, que é público no GitHub e inclui datas e vínculos.",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
-          )
-        }
-      }
+    }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-      ) {
-        TextButton(onClick = { onNavigateLegalOrSupport("terms") }) {
-          Text("Termos", color = colors.cyanNeon)
-        }
-        TextButton(onClick = { onNavigateLegalOrSupport("privacy") }) {
-          Text("Privacidade", color = colors.cyanNeon)
-        }
-        TextButton(onClick = { onNavigateLegalOrSupport("support") }) {
-          Text("Suporte", color = colors.cyanNeon)
-        }
-      }
+    if (showTerms) {
+      AlertDialog(
+        onDismissRequest = { showTerms = false },
+        title = { Text(PrivacyNotice.combinedTitle) },
+        text = { Text(PrivacyNotice.combinedBody, Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = { showTerms = false }) { Text("Voltar ao cadastro") } },
+      )
     }
 
     // Encrypted Backup Passphrase Modal

@@ -74,7 +74,7 @@ try:
     click(skip)
     _, tab = wait_for("Entrar", "auth-register")
     click(tab)
-    root, _ = wait_for("Entrar na Conta Local", "auth-login")
+    root, _ = wait_for("Acessar", "auth-login")
     fields = [n for n in root.iter() if n.get("class") == "android.widget.EditText"]
     if len(fields) != 2:
         raise RuntimeError("Expected two login fields; found " + str(len(fields)))
@@ -88,7 +88,7 @@ try:
     click(fields[1])
     adb("shell", "input", "text", "ReviewDemo2026!")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    _, submit = wait_for("Entrar na Conta Local", "auth-filled")
+    _, submit = wait_for("Acessar", "auth-filled")
     click(submit)
     wait_for("Google Play Review", "first-login", timeout=180)
     adb("shell", "am", "force-stop", "com.aistudio.qrcashgame.xkqzpm")

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -754,6 +755,7 @@ class QrFriendsIntegrationTest {
   @Test
   fun `21a_compose_ui_shows_auth_id_check_and_referrer_status_honestly`() {
     var checkedId: String? = null
+    var registeredReferrer: String? = null
 
     composeRule.setContent {
       QrCashTheme {
@@ -766,7 +768,7 @@ class QrFriendsIntegrationTest {
           idCheckState = IdCheckUiState.Available("0042", "ID 0042 disponível no QR Friends (não reserva até concluir o cadastro)."),
           referrerCheckState = ReferrerCheckUiState.Valid("0001"),
           onLogin = { _, _ -> },
-          onRegister = { _, _, _, _, _ -> },
+          onRegister = { _, _, _, _, referrer -> registeredReferrer = referrer },
           onUnlockWithPassword = {},
           onBiometricSucceeded = {},
           onSignOut = {},
@@ -774,12 +776,22 @@ class QrFriendsIntegrationTest {
           onCheckIdAvailability = { checkedId = it },
           onValidateReferrerId = { _, _ -> },
           onRestoreBackup = { _, _ -> },
-          onNavigateLegalOrSupport = {},
           onShowFeedback = {},
         )
       }
     }
 
+    composeRule.onNodeWithContentDescription("Mostrar senha").performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription("Ocultar senha").performClick()
+    val submit = composeRule.onNodeWithTag("auth_submit_btn")
+    submit.assertIsNotEnabled()
+    composeRule.onNodeWithTag("auth_referrer_input").performScrollTo().performTextInput("00123456789")
+    composeRule.onNodeWithText(com.example.domain.config.PrivacyNotice.combinedTitle).performScrollTo().performClick()
+    composeRule.onNodeWithText("Voltar ao cadastro").performClick()
+    submit.assertIsNotEnabled()
+    composeRule.onNodeWithTag("auth_accept_terms").performScrollTo().performClick()
+    submit.performScrollTo().performClick()
+    assertEquals("00123456", registeredReferrer)
     composeRule.onNodeWithTag("auth_referral_id_input").performScrollTo().performTextInput("0042")
     composeRule.onNodeWithTag("auth_check_id_btn").performScrollTo().performClick()
     assertEquals("0042", checkedId)
@@ -790,9 +802,11 @@ class QrFriendsIntegrationTest {
   @Test
   fun `21b_compose_ui_shows_friends_sync_without_rotation_action`() {
     var synced = false
+    lateinit var clipboard: androidx.compose.ui.platform.ClipboardManager
 
     composeRule.setContent {
       QrCashTheme {
+        clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         FriendsScreen(
           ecosystem = LocalEcosystemState(
             isAuthenticated = true,
@@ -807,6 +821,9 @@ class QrFriendsIntegrationTest {
       }
     }
 
+    composeRule.onNodeWithTag("friends_list").performScrollToNode(hasTestTag("friends_copy_link_btn"))
+    composeRule.onNodeWithTag("friends_copy_link_btn").performClick()
+    composeRule.runOnIdle { assertEquals(LocalEcosystemState().profile.referralCode, clipboard.getText()?.text) }
     composeRule.onNodeWithTag("friends_list").performScrollToNode(hasTestTag("friends_remote_status"))
     composeRule.onNodeWithTag("friends_remote_status").assertIsDisplayed()
     composeRule.onNodeWithTag("friends_list").performScrollToNode(hasTestTag("friends_sync_now_btn"))

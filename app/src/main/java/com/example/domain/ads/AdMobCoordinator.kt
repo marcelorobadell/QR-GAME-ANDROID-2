@@ -268,7 +268,7 @@ class AdMobCoordinator(
     val config = current.configs[format]
       ?: return AdPlacementDecision.FormatDisabled("Formato ${format.label} não configurado.")
     if (!config.enabled) {
-      return AdPlacementDecision.FormatDisabled("Formato ${format.label} desativado na configuração local.")
+      return AdPlacementDecision.FormatDisabled("Formato ${format.label} desativado.")
     }
     if (format.isFullscreen && current.isFullscreenAdActive) {
       return AdPlacementDecision.OverlapBlocked("Já existe um anúncio em tela cheia em exibição.")
@@ -314,7 +314,7 @@ class AdMobCoordinator(
       ?: "admob-local-${UUID.randomUUID()}"
 
     if (processedTxIds.contains(txId)) {
-      return AdRewardOutcome.Blocked("Transação de anúncio já contabilizada localmente (duplicidade bloqueada).")
+      return AdRewardOutcome.Blocked("A recompensa deste anúncio já foi contabilizada.")
     }
 
     when (val decision = evaluatePlacement(format)) {

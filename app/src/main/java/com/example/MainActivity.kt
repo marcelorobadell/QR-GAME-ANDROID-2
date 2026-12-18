@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
 }
 
 object AppRouteGatePolicy {
-  val publicRoutes: Set<String> = setOf("splash", "onboarding", "auth", "terms", "privacy", "support")
+  val publicRoutes: Set<String> = setOf("splash", "onboarding", "auth", "terms", "privacy")
   val primaryNavRoutes: Set<String> = setOf("home", "activities", "scan", "rewards", "wallet")
 
   fun requiresAuthentication(route: String?): Boolean {
@@ -163,7 +163,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
   // Previously persisted legacy/unconfirmed identities may only enter a recovery screen.
   if (authSession.isReadyAndUnlocked && (!ecosystem.isAuthenticated || ecosystem.profile.accountId != authSession.activeAccountId)) {
     QrCashTheme(themeMode = preferences.themeMode, activeThemeId = ecosystem.profile.activeThemeId) {
-      RestrictedAccountScreen("Verificando conta", "Carregando o registro local da identidade.", false, false, {}, viewModel::signOutSession)
+      RestrictedAccountScreen("Verificando conta", "Verificando os dados da conta.", false, false, {}, viewModel::signOutSession)
     }
     return
   }
@@ -175,7 +175,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
       RestrictedAccountScreen(
         "Registro global necessário",
         when (status) {
-          RemoteRegistrationStatus.PENDING, RemoteRegistrationStatus.NOT_REGISTERED -> "Confirme sua ID no QR Friends para acessar as funcionalidades. Seus dados locais estão preservados."
+          RemoteRegistrationStatus.PENDING, RemoteRegistrationStatus.NOT_REGISTERED -> "Confirme sua ID no QR Friends para acessar as funcionalidades. Seus dados estão preservados."
           else -> "Não foi possível confirmar a titularidade da ID. Seus dados foram preservados. Utilize o suporte: sistemacodigolucrativo@gmail.com."
         } + (feedbackMessage?.let { "\n\n$it" } ?: ""),
         status == RemoteRegistrationStatus.PENDING || status == RemoteRegistrationStatus.NOT_REGISTERED,
@@ -348,7 +348,6 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     onValidateReferrerId = viewModel::validateReferrerId,
                     onClearReferrerCheckState = viewModel::clearReferrerCheckState,
                     onRestoreBackup = viewModel::restoreEncryptedBackup,
-                    onNavigateLegalOrSupport = ::navigateSingleTop,
                     onShowFeedback = viewModel::postFeedback,
                   )
                 }
@@ -551,33 +550,21 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 }
 
                 composable("support") {
-                  SupportScreen(
-                    onShowFeedback = viewModel::postFeedback,
+                  if (authSession.isReadyAndUnlocked) SupportScreen(
                     onBack = ::navigateBackSafely,
                     contentPadding = innerPadding,
                   )
                 }
 
-                composable("terms") {
-                  LegalDocumentScreen(
-                    title = "TERMOS DE UTILIZAÇÃO",
-                    bodyText = "O QR CASH GAME é uma plataforma Local-First de gamificação com economia virtual exclusivamente interna. Não constitui cassino, jogo de azar, instituição financeira, conta bancária ou recrutamento multinível.\n\n" +
-                      "• QR-COIN e U\$-D são moedas virtuais exclusivas do jogo, sem equivalência em dinheiro real, saques financeiros ou PIX.\n" +
-                      "• U\$-D é utilizado exclusivamente na QR Store; QR-XP destina-se apenas à progressão, níveis, missões e conquistas.\n" +
-                      "• Credenciais locais, carteira e histórico fiscal ficam no aparelho. O QR Friends mantém uma identidade numérica e vínculos de indicação em registro remoto; veja a Política de Privacidade. Exporte backups criptografados para portabilidade.\n" +
-                      "• As recompensas são exclusivamente virtuais e não representam dinheiro, prêmio financeiro ou desconto comercial garantido. Consulte a Política de Privacidade para os controles de dados e exclusão de conta.",
-                    onBack = ::navigateBackSafely,
-                    contentPadding = innerPadding,
-                  )
-                }
-
-                composable("privacy") {
-                  LegalDocumentScreen(
-                    title = "POLÍTICA DE PRIVACIDADE",
-                    bodyText = com.example.domain.config.PrivacyNotice.body,
-                    onBack = ::navigateBackSafely,
-                    contentPadding = innerPadding,
-                  )
+                listOf("terms", "privacy").forEach { route ->
+                  composable(route) {
+                    LegalDocumentScreen(
+                      title = com.example.domain.config.PrivacyNotice.combinedTitle,
+                      bodyText = com.example.domain.config.PrivacyNotice.combinedBody,
+                      onBack = ::navigateBackSafely,
+                      contentPadding = innerPadding,
+                    )
+                  }
                 }
               }
             }

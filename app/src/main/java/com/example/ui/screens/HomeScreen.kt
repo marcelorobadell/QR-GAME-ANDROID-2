@@ -399,7 +399,7 @@ fun HomeScreen(
       // 4. Daily Check-in Energy Ribbon
       item {
         val done = ecosystem.dailyCheckInDone
-        Row(
+        Column(
           modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
@@ -418,46 +418,22 @@ fun HomeScreen(
             }
             .testTag("home_daily_checkin")
             .padding(horizontal = 16.dp, vertical = 14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(
               imageVector = if (done) Icons.Filled.CheckCircle else Icons.Filled.LocalFireDepartment,
               contentDescription = null,
               tint = if (done) colors.emeraldCredit else colors.goldPrimary,
-              modifier = Modifier.size(28.dp),
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-              Text(
-                text = if (done) "Check-in de hoje concluído" else "Check-in Diário • Sequência ${ecosystem.profile.dailyStreakDays}d",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-              )
-              Text(
-                text = if (done) "+120 QR-XP registrados" else "Toque para receber +120 QR-XP",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
-              )
-            }
+            Text(if (done) "Check-in de hoje concluído" else "Check-in diário",
+              style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
           }
-          if (!done) {
-            Surface(
-              shape = RoundedCornerShape(50),
-              color = colors.goldPrimary,
-            ) {
-              Text(
-                text = "+120 QR-XP",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF080A14),
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              )
-            }
-          }
+          val days = ecosystem.profile.dailyStreakDays
+          Text("Sequência: $days ${if (days == 1) "dia" else "dias"}",
+            style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
+          Text(if (done) "+120 QR-XP registrados" else "Toque para receber +120 QR-XP",
+            style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
         }
       }
 

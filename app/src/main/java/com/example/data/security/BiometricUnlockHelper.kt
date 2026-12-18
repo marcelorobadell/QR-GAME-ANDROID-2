@@ -47,17 +47,17 @@ object BiometricUnlockHelper {
   fun promptBiometricUnlock(
     context: Context,
     title: String = "Desbloquear QR Cash Game",
-    subtitle: String = "Confirme sua biometria para abrir o cofre local",
+    subtitle: String = "Confirme sua biometria para abrir o cofre",
     negativeButtonText: String = "Usar senha",
     onSuccess: () -> Unit,
     onFallbackOrError: (String) -> Unit,
   ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-      onFallbackOrError("Biometria nativa disponível a partir do Android 9. Use sua senha local.")
+      onFallbackOrError("Biometria nativa disponível a partir do Android 9. Use sua senha.")
       return
     }
     if (checkAvailability(context) != BiometricAvailability.AVAILABLE) {
-      onFallbackOrError("Biometria não configurada ou indisponível neste dispositivo. Use sua senha local.")
+      onFallbackOrError("Biometria não configurada ou indisponível neste dispositivo. Use sua senha.")
       return
     }
 
@@ -70,7 +70,7 @@ object BiometricUnlockHelper {
           negativeButtonText,
           context.mainExecutor,
         ) { _, _ ->
-          onFallbackOrError("Desbloqueio biométrico cancelado. Digite sua senha local.")
+          onFallbackOrError("Desbloqueio biométrico cancelado. Digite sua senha.")
         }
         .build()
 
@@ -90,12 +90,12 @@ object BiometricUnlockHelper {
 
           override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
             super.onAuthenticationError(errorCode, errString)
-            onFallbackOrError(errString?.toString() ?: "Erro biométrico ($errorCode). Use sua senha local.")
+            onFallbackOrError(errString?.toString() ?: "Erro biométrico ($errorCode). Use sua senha.")
           }
         },
       )
     }.onFailure {
-      onFallbackOrError("Falha ao abrir leitor biométrico neste dispositivo. Use sua senha local.")
+      onFallbackOrError("Falha ao abrir leitor biométrico neste dispositivo. Use sua senha.")
     }
   }
 }

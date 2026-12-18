@@ -606,13 +606,13 @@ fun ScanScreen(
           Spacer(modifier = Modifier.width(10.dp))
           Column {
             Text(
-              text = "Validação Estrutural Local NFC-e",
+              text = "Verificação da nota fiscal",
               style = MaterialTheme.typography.titleMedium,
               color = colors.textPrimary,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-              text = "Parser real para chaves de 44 dígitos (IBGE UF, CNPJ, modelo 65/59, Módulo-11 e hash SHA-256 anti-duplicidade nesta conta local). O preview usa Camera2 nativo; a validação é estritamente estrutural e local (não consulta SEFAZ em tempo real nem substitui integração fiscal oficial).",
+              text = "O aplicativo verifica o formato da chave de 44 dígitos e identifica notas repetidas. A autorização da nota pela SEFAZ não é consultada.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )

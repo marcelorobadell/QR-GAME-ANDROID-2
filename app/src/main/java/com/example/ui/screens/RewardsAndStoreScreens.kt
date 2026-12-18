@@ -97,7 +97,7 @@ fun RewardsScreen(
       item {
         Column {
           Text("RECOMPENSAS", style = MaterialTheme.typography.headlineLarge, color = colors.textPrimary)
-          Text("Campanhas Locais, Benefícios & QR Store", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+          Text("Campanhas, benefícios e QR Store", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
         }
       }
 
@@ -334,7 +334,7 @@ fun StoreScreen(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "Compras na QR Store utilizam exclusivamente créditos virtuais U\$-D (moeda própria do jogo, sem equivalência em dinheiro real) e ficam salvas no inventário local. QR-XP é preservado apenas para níveis e progressão.",
+          text = "Compras na QR Store utilizam exclusivamente créditos virtuais U\$-D (moeda própria do jogo, sem equivalência em dinheiro real) e ficam salvas no seu inventário. QR-XP é preservado apenas para níveis e progressão.",
           style = MaterialTheme.typography.bodySmall,
           color = colors.textSecondary,
           modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

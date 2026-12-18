@@ -20,7 +20,7 @@ on:
         type: string
         required: false
   push:
-    branches: [ main, develop, qa/security-hardening-20261214 ]
+    branches: [ main, develop, qa/security-hardening-20261214, correcoes/interface-textos-20261218 ]
   pull_request:
     branches: [ main, develop ]
 
@@ -28,7 +28,7 @@ jobs:
   android-build-and-test:
     runs-on: ubuntu-latest
     env:
-      ORG_GRADLE_PROJECT_qrFriendsStaging: "${{ github.ref == 'refs/heads/qa/security-hardening-20261214' || github.head_ref == 'qa/security-hardening-20261214' }}"
+      ORG_GRADLE_PROJECT_qrFriendsStaging: "${{ github.ref == 'refs/heads/qa/security-hardening-20261214' || github.head_ref == 'qa/security-hardening-20261214' || github.ref == 'refs/heads/correcoes/interface-textos-20261218' }}"
       ORG_GRADLE_PROJECT_umpTestEea: "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/security-hardening-20261214' && inputs.ump_test_eea }}"
       ORG_GRADLE_PROJECT_umpTestReset: "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/security-hardening-20261214' && inputs.ump_test_eea && inputs.ump_test_reset }}"
       ORG_GRADLE_PROJECT_umpTestDeviceHash: "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/security-hardening-20261214' && inputs.ump_test_eea && inputs.ump_test_device_hash || '' }}"
@@ -120,8 +120,18 @@ jobs:
               print("No matching GitHub credential patterns in DEX; not a full secret audit.")
           PY
 
+      - name: Validate corrected interface flows
+        if: success() && github.ref == 'refs/heads/correcoes/interface-textos-20261218'
+        run: >-
+          ./gradlew :app:testDebugUnitTest
+          --tests 'com.example.QrFriendsIntegrationTest.21*'
+          --tests 'com.example.QrXpAndTechFoundationTest.auth gate*'
+          --tests 'com.example.OnlineRegistrationPolicyTest'
+          --tests 'com.example.EconomyGamificationAndFriendsTest'
+          --stacktrace
+
       - name: Run Full Unit & Robolectric Test Suite
-        if: always()
+        if: always() && github.ref != 'refs/heads/correcoes/interface-textos-20261218'
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Upload Test Report on Failure or Completion

@@ -429,7 +429,7 @@ fun LevelsScreen(
 
     item {
       Text(
-        text = "Trilha de evolução baseada em QR-XP. Níveis representam conquistas e personalização interna, sem vínculo com recrutamento ou promessas financeiras.",
+        text = "Acumule QR-XP para subir de nível e desbloquear novas opções de personalização.",
         style = MaterialTheme.typography.bodyMedium,
         color = colors.textSecondary,
       )
@@ -596,7 +596,6 @@ fun FriendsScreen(
   val qualifiedCount = ecosystem.referrals.count { it.status == ReferralStatus.QUALIFIED }
   val pendingCount = ecosystem.referrals.count { it.status == ReferralStatus.PENDING }
   val totalRewardMicros = ecosystem.referrals.sumOf { it.rewardMicros }
-  val inviteLink = "https://qrcashgame.app/convite/${ecosystem.profile.referralCode}"
   var referralInput by remember { mutableStateOf("") }
 
   val isBusySync = isSyncingReferrals || ecosystem.remoteSyncPhase == RemoteSyncPhase.SYNCING
@@ -643,7 +642,7 @@ fun FriendsScreen(
           Text("5 U\$-D para indicador e indicado", style = MaterialTheme.typography.titleLarge, color = colors.emeraldCredit)
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "Sua ID numérica (4 a 8 dígitos) é autenticada no registro global QR Friends com assinatura ECDSA P-256. Indicador e indicado recebem +5 U\$-D cada após confirmação remota, sem exigência de 1ª NFC-e.",
+            text = "Compartilhe sua ID com quem você quer convidar. Quando o QR Friends confirmar a indicação, cada pessoa recebe 5 U\$-D.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -659,14 +658,14 @@ fun FriendsScreen(
           Spacer(modifier = Modifier.height(10.dp))
           Button(
             onClick = {
-              clipboard.setText(AnnotatedString(inviteLink))
-              onShowFeedback("Link com ID ${ecosystem.profile.referralCode} copiado!")
+              clipboard.setText(AnnotatedString(ecosystem.profile.referralCode))
+              onShowFeedback("ID de convite copiada.")
             },
             modifier = Modifier.testTag("friends_copy_link_btn"),
           ) {
             Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Copiar Link de Convite")
+            Text("Copiar ID de convite")
           }
         }
       }
@@ -730,7 +729,7 @@ fun FriendsScreen(
         if (isKeyLost) {
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Conta restaurada sem chave ECDSA válida. Saldos e histórico locais foram preservados. Para sincronizar, restaure um backup integral com a chave vigente ou use a instalação que ainda possui essa chave.",
+            text = "Conta restaurada sem chave ECDSA válida. Seus saldos e histórico foram preservados. Para sincronizar, restaure um backup integral com a chave vigente ou use a instalação que ainda possui essa chave.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.dangerCoral,
             modifier = Modifier.testTag("friends_key_lost_banner"),
@@ -812,7 +811,7 @@ fun FriendsScreen(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-          text = "Autoindicação, duplicidades e eventos já processados são bloqueados tanto na API QR Friends quanto no ledger local (idempotência por event_id).",
+          text = "Cada indicação vale uma vez. Você só pode indicar outras pessoas.",
           style = MaterialTheme.typography.bodyMedium,
           color = colors.textSecondary,
         )
@@ -838,7 +837,7 @@ fun FriendsScreen(
             onValueChange = { next ->
               referralInput = next.filter(Char::isDigit).take(EconomyRulesConfig.REFERRAL_ID_MAX_LENGTH)
             },
-            label = { Text("ID numérica do indicador (4–8 dígitos)") },
+            label = { Text("ID do indicador") },
             placeholder = { Text("Ex.: 012345") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

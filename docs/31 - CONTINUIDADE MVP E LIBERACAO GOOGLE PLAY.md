@@ -193,3 +193,23 @@ https://developers.google.com/admob/android/next-gen/privacy/play-data-disclosur
 ## 8. Backlog, não autorização de desenvolvimento
 Banner mais slim, novos formatos AdMob, SSV/mediação, otimizações, telemetria ampliada, escalabilidade, scanner adicional, cobertura ampliada e refatorações não impeditivas. Manter o MVP. Não tratar privacidade/segurança obrigatórias como backlog por conveniência.
 Histórico detalhado: docs/10, 11, 14, 20, 22, 27, 28, 29, 30. Reabrir somente fonte necessária à tarefa atual; nenhuma instrução histórica de recomeçar testes prevalece sobre este documento.
+
+## QA de interface — 18/12/2026
+
+| Itens | Implementação e verificação no código |
+| --- | --- |
+| 1 | Revisados os textos visíveis em acesso, biometria, carteira, leitura de notas, recompensas e mensagens da conta. A política mantém a explicação sobre armazenamento e compartilhamento. |
+| 2–7 | Retirado o aviso amarelo compartilhado. As abas Entrar e Criar conta usam verde e laranja. Os campos de entrada mostram Usuário e Senha e o botão mostra Acessar. O cadastro usa Usuário e Senha local. O controle de olho volta a ocultar a senha ao trocar de aba. |
+| 8–12 | Mantidos o filtro numérico e o máximo de oito dígitos, inclusive zeros à esquerda. Rótulo ID do indicador. O registro público é explicado na política. O cadastro permite ler o documento combinado em uma janela rolável sem perder o formulário e exige um único aceite. Rodapé público removido. Suporte exige sessão desbloqueada. |
+| 13–18 | Atualizados os rótulos de autenticação, restauração, bloqueio e estado do cofre, sessão atual e proteções. |
+| 19–24 | Removidas as linhas sobre Keystore e duplicidade. Salvaguardas identifica as proteções restantes. Revisados o status da chave e o rótulo Excluir conta e todos os dados. O contato por e-mail continua no botão de solicitação, sem endereço duplicado no card. |
+| 25–29 | Cada resposta aparece abaixo da pergunta. Atualizados o título da anotação e a ação de registro sem a mensagem antiga. Configurações e Perfil abrem os mesmos termos e política combinados. |
+| 30–32 | Check-in mantém ação e recompensa e mostra a sequência em linha própria nos dois estados. Simplificados o texto de QR Levels e os cards de missões. Missões já cadastradas usam a descrição atual do catálogo e conservam progresso e resgates. |
+| 33 | O botão Copiar ID de convite grava a própria sequência de dígitos no clipboard, inclusive zeros iniciais. |
+| 34 | Estatísticas agrupa atividade e saldos em blocos de uma ou duas colunas conforme a largura. O gráfico mantém até sete notas e valores com quebra de linha. O estado sem notas continua disponível. |
+
+**Validação reaproveitada.** A suíte completa da base passou na [execução 49626171835](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/49626171835). Entre seu commit e a base desta branch mudaram apenas scripts e workflows de QA. Esse resultado cobre as partes preservadas. O cenário de emulador da base falhou na [execução 49636395450](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/49636395450) e não conta como aprovação de login em dispositivo.
+
+**Conferido nesta revisão.** Diferenças sem erros de espaços, sintaxe Python do roteiro de emulador, leitura do YAML e verificações estáticas dos rótulos, do limite de ID, do aceite, da proteção de rota, do valor copiado e das condições dos layouts.
+
+**Validação Android pendente.** O CI desta branch prepara APK debug de homologação, verifica assinatura e seleciona os testes Compose 21a–21d, a política de rotas, o cadastro online e a gamificação. O teste de cadastro verifica aceite, limite de oito dígitos e alternância da senha. O teste de convite lê o conteúdo copiado. Para o aparelho, conferir entrada e cadastro, voltar do documento combinado, suporte após autenticação, check-in antes/depois e estatísticas em tela estreita e com fonte ampliada. Registrar o resultado e o artefato após confirmação do proprietário.

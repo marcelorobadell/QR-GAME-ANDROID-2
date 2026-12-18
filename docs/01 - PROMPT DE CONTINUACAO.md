@@ -196,3 +196,9 @@ Adiar a atualização do Worker de produção e a confirmação da exclusão int
 
 ## Item 04 — decisão do proprietário (14/12/2026)
 O proprietário determinou não aplicar a alteração de visibilidade do repositório dietasmilenares/json. Item 04 (tornar o registro privado) dispensado por decisão do proprietário, não executado; registro continua público. Auditoria de leitura confirmou que o gateway Android utiliza o Worker e que o código ativo v1.2.0 do Worker utiliza API GitHub autenticada por GITHUB_TOKEN, mas a configuração do registro inclui URL raw pública. Permanecem riscos de exposição de IDs pseudônimos, chaves públicas, relações de indicação e histórico; a decisão não implica validação de conformidade com políticas de dados ou LGPD. Manter transparência na política pública e avaliar obrigações efetivas sem alterar visibilidade, dados ou infraestrutura sem autorização. Próxima etapa 05: configuração definitiva AdMob. Item 03 (atualização do Worker e confirmação de exclusão em produção) reservado para fase final, não dispensado. Nenhum teste repetido.
+
+## 18/12/2026 — Correções de interface para teste no Android
+
+Branch `correcoes/interface-textos-20261218`, base `qa/play-review-access` em `afef70fc`. Os 34 itens estão discriminados por tela na seção de QA de interface do documento 31. O limite de oito dígitos, as verificações de cadastro, os controles de desbloqueio e as ações de exclusão foram reaproveitados. O botão de login se chama “Acessar” e “Senha local” é o rótulo específico do cadastro.
+
+A conferência estática do código e dos seletores de QA passou. A compilação, a verificação da assinatura e os testes Android desta revisão dependem do resultado da execução de CI. Após o retorno do proprietário sobre a execução, conferir o resultado dos testes selecionados, baixar o APK de homologação e entregá-lo para instalação. A revisão visual com fontes ampliadas e o teste no dispositivo continuam pendentes.

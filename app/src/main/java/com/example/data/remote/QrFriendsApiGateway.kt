@@ -408,7 +408,7 @@ class QrFriendsApiGateway(
     }.getOrElse { err ->
       return@withContext RemoteRegisterOutcome.TransientError(
         code = "KEYSTORE_ERROR",
-        message = err.localizedMessage ?: "Falha ao preparar chave ECDSA P-256 local.",
+        message = err.localizedMessage ?: "Falha ao preparar a chave do QR Friends.",
       )
     }
 

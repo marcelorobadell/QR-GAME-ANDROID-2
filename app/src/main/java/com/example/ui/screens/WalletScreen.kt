@@ -121,7 +121,7 @@ fun WalletScreen(
               color = colors.textPrimary,
             )
             Text(
-              text = "Carteira Digital • Persistência Local Room",
+              text = "Saldo e movimentações",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
@@ -143,7 +143,7 @@ fun WalletScreen(
             ) {
               Icon(
                 imageVector = if (ecosystem.integrityVerified) Icons.Filled.Shield else Icons.Filled.WarningAmber,
-                contentDescription = "Integridade local",
+                contentDescription = "Integridade da carteira",
                 tint = badgeColor,
                 modifier = Modifier.size(16.dp),
               )

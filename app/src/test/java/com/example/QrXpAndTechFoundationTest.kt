@@ -59,7 +59,7 @@ class QrXpAndTechFoundationTest {
     assertFalse(AppRouteGatePolicy.requiresAuthentication("auth"))
     assertFalse(AppRouteGatePolicy.requiresAuthentication("terms"))
     assertFalse(AppRouteGatePolicy.requiresAuthentication("privacy"))
-    assertFalse(AppRouteGatePolicy.requiresAuthentication("support"))
+    assertTrue(AppRouteGatePolicy.requiresAuthentication("support"))
 
     assertTrue(AppRouteGatePolicy.requiresAuthentication("home"))
     assertTrue(AppRouteGatePolicy.requiresAuthentication("wallet"))

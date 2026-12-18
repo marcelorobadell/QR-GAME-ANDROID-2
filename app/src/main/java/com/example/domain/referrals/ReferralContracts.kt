@@ -47,7 +47,7 @@ enum class RemoteRegistrationStatus(val label: String) {
   CONFLICT_LEGACY("ID já ocupada em outro aparelho"),
   KEY_LOST("Chave do aparelho ausente"),
   DELETION_PENDING("Exclusão integral pendente"),
-  DELETION_CONFIRMED("Exclusão remota confirmada; limpeza local pendente"),
+  DELETION_CONFIRMED("Exclusão confirmada no QR Friends. Falta apagar os dados do aparelho."),
 }
 
 enum class RemoteSyncPhase {

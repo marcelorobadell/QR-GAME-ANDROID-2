@@ -16,6 +16,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import com.example.domain.config.PrivacyNotice
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -285,11 +289,11 @@ fun ProfileScreen(
               tint = if (ecosystem.integrityVerified) colors.emeraldCredit else colors.dangerCoral,
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Cofre Local & Backup Criptografado", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+            Text("Cofre e backup", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
           }
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "Conta local autenticada • Bloqueio automático: " +
+            text = "Conta autenticada • Bloqueio automático: " +
               if (authSession.autoLockMinutes == 0) "Desativado" else "${authSession.autoLockMinutes} min",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
@@ -299,7 +303,7 @@ fun ProfileScreen(
             text = if (ecosystem.integrityVerified) {
               "Integridade do saldo Room + HMAC-SHA256: Verificada neste aparelho"
             } else {
-              "Alerta: Divergência na assinatura HMAC local da carteira"
+              "Alerta: não foi possível confirmar a integridade da carteira"
             },
             style = MaterialTheme.typography.labelSmall,
             color = if (ecosystem.integrityVerified) colors.emeraldCredit else colors.dangerCoral,
@@ -316,7 +320,7 @@ fun ProfileScreen(
               Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = colors.goldPrimary, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(8.dp))
               Text(
-                text = "A desinstalação do app ou troca/perda do aparelho apaga os dados locais se você não exportar um arquivo de Backup Criptografado.",
+                text = "A desinstalação do app ou troca/perda do aparelho pode causar perda de dados. Para recuperá-los, exporte um backup protegido por senha.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
               )
@@ -408,8 +412,7 @@ fun ProfileScreen(
           SecondaryMenuRow("Configurações e Preferências", Icons.Filled.Settings, "profile_settings_link") { onNavigate("settings") }
           SecondaryMenuRow("Segurança e LGPD", Icons.Filled.Security, "profile_security_link") { onNavigate("security") }
           SecondaryMenuRow("Suporte e Ajuda", Icons.AutoMirrored.Filled.HelpOutline, "profile_support_link") { onNavigate("support") }
-          SecondaryMenuRow("Termos de Utilização", Icons.Filled.Description, "profile_terms_link") { onNavigate("terms") }
-          SecondaryMenuRow("Política de Privacidade", Icons.Filled.PrivacyTip, "profile_privacy_link") { onNavigate("privacy") }
+          SecondaryMenuRow(PrivacyNotice.combinedTitle, Icons.Filled.Description, "profile_terms_link") { onNavigate("terms") }
         }
       }
     }
@@ -594,7 +597,7 @@ fun ProfileScreen(
           accentColor = colors.emeraldCredit,
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Restaurar Backup Local", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
+            Text("Restaurar backup", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
             Text(
               text = "Informe a senha usada quando este backup criptografado foi exportado.",
               style = MaterialTheme.typography.bodyMedium,
@@ -738,7 +741,7 @@ fun SettingsScreen(
     // Local Session Security Controls (Auto-lock & Biometrics)
     item {
       GlassVaultSurface(accentColor = colors.goldPrimary) {
-        Text("Bloqueio do Cofre Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Text("Bloqueio do cofre", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Spacer(modifier = Modifier.height(6.dp))
         Text(
           text = "Tempo de inatividade para bloquear automaticamente a sessão:",
@@ -791,8 +794,7 @@ fun SettingsScreen(
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SecondaryMenuRow("Segurança e Exclusão de Conta", Icons.Filled.Security, "settings_security_link") { onNavigate("security") }
         SecondaryMenuRow("Suporte", Icons.AutoMirrored.Filled.HelpOutline, "settings_support_link") { onNavigate("support") }
-        SecondaryMenuRow("Termos de Utilização", Icons.Filled.Description, "settings_terms_link") { onNavigate("terms") }
-        SecondaryMenuRow("Política de Privacidade", Icons.Filled.PrivacyTip, "settings_privacy_link") { onNavigate("privacy") }
+        SecondaryMenuRow(PrivacyNotice.combinedTitle, Icons.Filled.Description, "settings_terms_link") { onNavigate("terms") }
         if (adsPrivacyAvailable) {
           SecondaryMenuRow("Privacidade dos anúncios", Icons.Filled.PrivacyTip, "settings_ad_privacy_link", onAdsPrivacy)
         }
@@ -864,7 +866,7 @@ fun NotificationsScreen(
     if (ecosystem.notifications.isEmpty()) {
       item {
         GlassVaultSurface(accentColor = colors.glassBorder) {
-          Text("Nenhuma notificação local registrada ainda.", style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
+          Text("Nenhuma notificação por enquanto.", style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
         }
       }
     } else {
@@ -883,6 +885,7 @@ fun NotificationsScreen(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(
   ecosystem: LocalEcosystemState,
@@ -915,8 +918,35 @@ fun StatsScreen(
     }
 
     item {
-      GlassVaultSurface(accentColor = colors.electricBlue) {
-        Text("Últimas Notas Validadas (QR-COIN)", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+      GlassVaultSurface(modifier = Modifier.fillMaxWidth(), accentColor = colors.goldPrimary) {
+        Text("Sua atividade", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+        Spacer(Modifier.height(12.dp))
+        val metrics = listOf(
+          Triple("Notas validadas", ecosystem.profile.receiptsValidatedCount.toString(), colors.textPrimary),
+          Triple("Conversões", ecosystem.conversions.size.toString(), colors.textPrimary),
+          Triple("QR-COIN", ExactEconomyMath.formatInteger(ecosystem.wallet.qrCoinBalance), colors.goldPrimary),
+          Triple("U\$-D", ExactEconomyMath.formatUsdUnit(ecosystem.wallet.usdUnitMicros), colors.emeraldCredit),
+          Triple("QR-XP", ExactEconomyMath.formatInteger(ecosystem.wallet.qrXpBalance), colors.cyanNeon),
+        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+          val columns = if (maxWidth >= 360.dp) 2 else 1
+          val tileWidth = (maxWidth - 8.dp * (columns - 1)) / columns
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            metrics.forEach { (label, value, accent) ->
+              Column(
+                Modifier.width(tileWidth).background(colors.glassSurface, RoundedCornerShape(12.dp)).padding(12.dp),
+              ) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+                Text(value, style = MaterialTheme.typography.titleLarge, color = accent)
+              }
+            }
+          }
+        }
+      }
+    }
+    item {
+      GlassVaultSurface(modifier = Modifier.fillMaxWidth(), accentColor = colors.electricBlue) {
+        Text("QR-COIN nas últimas notas", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Spacer(modifier = Modifier.height(14.dp))
         if (points.isEmpty()) {
           Text(
@@ -946,7 +976,7 @@ fun StatsScreen(
             }
           }
           Spacer(modifier = Modifier.height(8.dp))
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+          FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             recentReceipts.forEachIndexed { idx, rec ->
               Text("#${idx + 1} (+${rec.qrCoinAwarded})", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
             }
@@ -955,17 +985,6 @@ fun StatsScreen(
       }
     }
 
-    item {
-      GlassVaultSurface(accentColor = colors.goldPrimary) {
-        Text("Resumo do Ecossistema Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("• Notas fiscais validadas: ${ecosystem.profile.receiptsValidatedCount}", style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
-        Text("• Conversões realizadas: ${ecosystem.conversions.size}", style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
-        Text("• Saldo QR-COIN atual: ${ExactEconomyMath.formatInteger(ecosystem.wallet.qrCoinBalance)}", style = MaterialTheme.typography.bodyLarge, color = colors.goldPrimary)
-        Text("• Saldo U\$-D atual: ${ExactEconomyMath.formatUsdUnit(ecosystem.wallet.usdUnitMicros)}", style = MaterialTheme.typography.bodyLarge, color = colors.emeraldCredit)
-        Text("• Saldo QR-XP atual: ${ExactEconomyMath.formatInteger(ecosystem.wallet.qrXpBalance)} QR-XP", style = MaterialTheme.typography.bodyLarge, color = colors.cyanNeon)
-      }
-    }
   }
 }
 
@@ -1019,12 +1038,12 @@ fun SecurityScreen(
 
       item {
         GlassVaultSurface(accentColor = if (integrityVerified) colors.cyanNeon else colors.dangerCoral) {
-          Text("Estado do Cofre Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Text("Estado do cofre", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
           Spacer(modifier = Modifier.height(8.dp))
           Text(
-            text = "• Sessão local: ${if (authSession.isReadyAndUnlocked) "Desbloqueada (${authSession.activeAccountId})" else "Bloqueada"}\n" +
+            text = "• Sessão atual: ${if (authSession.isReadyAndUnlocked) "Desbloqueada (${authSession.activeAccountId})" else "Bloqueada"}\n" +
               "• Bloqueio automático: ${if (authSession.autoLockMinutes == 0) "Desativado" else "${authSession.autoLockMinutes} minuto(s)"}\n" +
-              "• Integridade HMAC-SHA256 da carteira: ${if (integrityVerified) "Verificada" else "Divergência detectada"}\n" +
+              "• Integridade da carteira: ${if (integrityVerified) "Verificada" else "Divergência detectada"}\n" +
               "• Versão das regras econômicas: ${EconomyRulesConfig.RULE_VERSION}",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
@@ -1034,15 +1053,13 @@ fun SecurityScreen(
 
       item {
         GlassVaultSurface(accentColor = colors.emeraldCredit) {
-          Text("Proteções Locais e Transparência", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+          Text("Proteções e transparências", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
           Spacer(modifier = Modifier.height(8.dp))
+          Text("Salvaguardas", style = MaterialTheme.typography.labelLarge, color = colors.emeraldCredit)
           Text(
-            text = "• Senha protegida com PBKDF2WithHmacSHA256 e salt aleatório individual.\n" +
-              "• Chave de assinatura HMAC-SHA256 protegida via Android Keystore.\n" +
-              "• Bloqueio temporário contra força bruta (${EconomyRulesConfig.AUTH_MAX_FAILED_ATTEMPTS} tentativas).\n" +
-              "• Prevenção local de duplicidade de chave NFC-e de 44 dígitos no Room.\n" +
-              "• Backup portátil criptografado em AES-256-GCM com verificação SHA-256.\n" +
-              "• Transparência técnica: salvaguardas locais não substituem validação server-side contra adulteração em aparelhos com root.",
+            text = "• Sua senha é armazenada de forma protegida.\n" +
+              "• Bloqueio temporário após erros de senha (${EconomyRulesConfig.AUTH_MAX_FAILED_ATTEMPTS} tentativas).\n" +
+              "• Os backups são protegidos por senha.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -1063,7 +1080,7 @@ fun SecurityScreen(
             ecosystem.hasPendingKeyRotation -> "Rotação pendente de confirmação. Retome a operação quando possível."
             ecosystem.remoteRegistrationStatus == RemoteRegistrationStatus.KEY_LOST || (isRegistered && !ecosystem.hasLocalEcdsaKey) -> "Chave indisponível. Restaure um backup integral com a chave vigente."
             !isRegistered -> "Registre sua conta no QR Friends antes de rotacionar a chave."
-            else -> "Chave local disponível."
+            else -> "Chave disponível."
           }
           Text(keyStatus, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
             modifier = Modifier.testTag("security_key_status"))
@@ -1093,7 +1110,6 @@ fun SecurityScreen(
           if (BuildConfig.QR_FRIENDS_STAGING) Text("HOMOLOGAÇÃO — use somente contas fictícias.", style = MaterialTheme.typography.bodySmall, color = colors.dangerCoral)
           Text("Use a exclusão integral abaixo. Se a confirmação remota não for possível, solicite assistência pelo canal privado. Não envie senha, chave privada ou backup.",
             style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-          Text(com.example.domain.config.PrivacyNotice.CONTACT_EMAIL, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
           OutlinedButton(
             onClick = {
               deletionFeedback = runCatching {
@@ -1102,7 +1118,7 @@ fun SecurityScreen(
             },
             modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("security_request_remote_deletion_btn"),
           ) { Text("Solicitar exclusão de conta QR Friends") }
-          if (deletionFeedback) Text("Abra seu e-mail manualmente e utilize o contato acima.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+          if (deletionFeedback) Text("Configure um aplicativo de e-mail para enviar a solicitação ou consulte o contato na política de privacidade.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         }
       }
       item {
@@ -1116,7 +1132,7 @@ fun SecurityScreen(
         ) {
           Icon(Icons.Filled.DeleteForever, contentDescription = null)
           Spacer(modifier = Modifier.width(8.dp))
-          Text("Excluir conta e dados locais e remotos")
+          Text("Excluir conta e todos os dados")
         }
       }
     }
@@ -1166,7 +1182,7 @@ fun SecurityScreen(
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Confirmar exclusão integral?", style = MaterialTheme.typography.headlineSmall, color = colors.dangerCoral)
             Text(
-              text = "O QR Friends precisa confirmar a exclusão e revogação da ID. Somente depois serão apagados os dados locais e a chave deste aparelho. A ID não poderá ser reutilizada; backups externos não são apagados automaticamente. Se houver falha, retome nesta tela.",
+              text = "O QR Friends precisa confirmar a exclusão e revogação da ID. Somente depois serão apagados os dados e a chave deste aparelho. A ID não poderá ser reutilizada; backups externos não são apagados automaticamente. Se houver falha, retome nesta tela.",
               style = MaterialTheme.typography.bodyMedium,
               color = colors.textSecondary,
             )
@@ -1197,7 +1213,6 @@ fun SecurityScreen(
 
 @Composable
 fun SupportScreen(
-  onShowFeedback: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
 ) {
@@ -1223,22 +1238,24 @@ fun SupportScreen(
 
     item {
       GlassVaultSurface(accentColor = colors.cyanNeon) {
-        Text("Perguntas Frequentes (Local-First)", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-          text = "• Como acumular QR-COIN? Leia notas fiscais elegíveis no módulo Escanear.\n" +
-            "• Qual a taxa de conversão? ${ExactEconomyMath.formatInteger(EconomyRulesConfig.QR_COIN_PER_USD_UNIT)} QR-COIN = 1 U\$-D.\n" +
-            "• Onde ficam meus dados? No banco Room local deste aparelho. Exporte backups criptografados no Perfil.\n" +
-            "• QR-XP pode virar U\$-D ou dinheiro? Não. QR-XP é exclusivo para progressão, níveis e conquistas; QR Store usa apenas U\$-D.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = colors.textSecondary,
+        Text("Perguntas frequentes", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        val questions = listOf(
+          "Como acumular QR-COIN?" to "Use a opção Escanear para ler notas fiscais elegíveis.",
+          "Qual é a taxa de conversão?" to "${ExactEconomyMath.formatInteger(EconomyRulesConfig.QR_COIN_PER_USD_UNIT)} QR-COIN equivalem a 1 U\$-D.",
+          "Onde ficam meus dados?" to "Sua carteira e suas notas ficam no aparelho. Você pode exportar um backup protegido por senha no Perfil.",
+          "Posso trocar QR-XP por U\$-D ou dinheiro?" to "QR-XP serve para avançar em níveis e conquistas. Na QR Store, use U\$-D.",
         )
+        questions.forEach { (question, answer) ->
+          Spacer(Modifier.height(12.dp))
+          Text(question, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+          Text(answer, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+        }
       }
     }
 
     item {
       GlassVaultSurface(accentColor = colors.electricBlue) {
-        Text("Registrar Anotação de Suporte Local", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Text("Registrar anotação de suporte", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
           value = message,
@@ -1253,7 +1270,6 @@ fun SupportScreen(
         Button(
           onClick = {
             message = ""
-            onShowFeedback("Registro de dúvida anotado localmente. O envio remoto será conectado após homologação de suporte externo.")
           },
           enabled = message.isNotBlank(),
           modifier = Modifier.fillMaxWidth(),

@@ -80,9 +80,9 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     _isBusy.value = false
     val msg = throwable.localizedMessage?.takeIf { it.isNotBlank() }
     _feedbackMessage.value = if (msg != null) {
-      "Falha ao processar operação local: $msg"
+      "Falha ao concluir a operação: $msg"
     } else {
-      "Ocorreu uma falha inesperada ao acessar os dados locais."
+      "Ocorreu uma falha inesperada ao acessar seus dados."
     }
   }
 
@@ -514,7 +514,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     launchSafe {
       val ok = repository.updateProfile(displayName, handle)
       _feedbackMessage.value = if (ok) {
-        "Perfil atualizado no banco local Room."
+        "Perfil atualizado."
       } else {
         "Informe um nome (mín. 2 caracteres) e @identificador válidos."
       }
@@ -551,7 +551,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
       localAuthStore.touchActivity()
       val ok = repository.convertQrCoins(qrCoinsToConvert)
       _feedbackMessage.value = if (ok) {
-        "Conversão realizada e persistida localmente!"
+        "Conversão concluída."
       } else {
         "Informe uma quantidade válida (mínimo 100.000 QR-COIN recomendado ou saldo suficiente)."
       }
