@@ -228,3 +228,7 @@ A [execução 50338669636](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/
 | 07 | O texto sobre o marco explica que QR-Coin pode ser trocada por U$-D e mantém a observação sobre o marco de 500 U$-D. Sem alteração nas regras de conversão. |
 
 **Verificação.** Conferidos os textos, o cálculo de contraste, as ligações de interface, a seleção de testes no YAML e o diff. Reaproveitada a [execução anterior aprovada](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50338669636) para os fluxos preservados. O CI desta revisão seleciona o teste de cadastro, o de abertura/cancelamento da opção de foto e o de persistência, isolamento e exclusão com tentativa repetida. Aguardam resultado a compilação, a assinatura e esses testes. A escolha de uma foto pela galeria e a aparência final dependem de conferência no dispositivo.
+
+### Resultado da segunda revisão — 18/12/2026
+
+A [execução 50351669050](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50351669050) aprovou o commit `3264bdd6`. O relatório Gradle registra três testes executados, todos aprovados: cadastro, abertura e cancelamento da opção de foto, e persistência e exclusão da foto por conta. A instalação e a seleção pela galeria no aparelho continuam pendentes. O CI verificou a assinatura debug e o alinhamento. O ZIP baixado corresponde ao digest do GitHub. APK `QR-Game-Correcoes-QA-R2.apk`, 30.283.140 bytes, SHA-256 `b43af46acb24cbd19cc58e1989761e9133ef1910ee341241b61efdda6eca9505`.

@@ -210,3 +210,7 @@ A [execução 50338669636](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/
 ### Segunda revisão no dispositivo — sete anotações
 
 Sobre o APK do commit `47b865d8`, o proprietário solicitou o rótulo **Senha**, aceite legível, foto privada por conta e ajustes de texto em Suporte e QR Wallet. Alterações registradas no documento 31. A execução 50338669636 segue como referência para as partes preservadas. O novo APK deve ser obtido na execução desta revisão após o aviso do proprietário. Pendentes o resultado dos testes Android e a conferência em aparelho.
+
+### Resultado da segunda revisão — 18/12/2026
+
+A [execução 50351669050](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50351669050) aprovou o commit `3264bdd6`. O relatório Gradle registra três testes executados, todos aprovados: cadastro, abertura e cancelamento da opção de foto, e persistência e exclusão da foto por conta. A instalação e a seleção pela galeria no aparelho continuam pendentes.
