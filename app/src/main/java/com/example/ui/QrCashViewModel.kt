@@ -540,6 +540,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
         is FiscalScanOutcome.Accepted -> {
           _lastScannedReceipt.value = outcome.receipt
         }
+        is FiscalScanOutcome.Pending -> _feedbackMessage.value = outcome.message
         is FiscalScanOutcome.Duplicate -> {
           _feedbackMessage.value = outcome.reason
         }

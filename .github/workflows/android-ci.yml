@@ -124,7 +124,11 @@ jobs:
         if: success() && github.ref == 'refs/heads/correcoes/interface-textos-20261218'
         run: >-
           ./gradlew :app:testDebugUnitTest
-          --tests 'com.example.FiscalQrDecoderTest'
+          --tests 'com.example.SecurityHardeningTest.backupRejectsUnbalancedLedgerAndCrossAccountCollisionWithoutOverwrite'
+          --tests 'com.example.QrFriendsIntegrationTest.09_*'
+          --tests 'com.example.QrFriendsIntegrationTest.13_*'
+          --tests 'com.example.QrFriendsIntegrationTest.20_backup*'
+          --tests 'com.example.QrFriendsIntegrationTest.20b_portable*'
           --tests 'com.example.NfeQrParserAndFiscalScanTest'
           --tests 'com.example.StartupMigrationAndCrashAuditTest.clean install offline lifecycle*'
           --stacktrace

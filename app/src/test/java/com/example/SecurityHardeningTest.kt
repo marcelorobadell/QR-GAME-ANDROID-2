@@ -92,7 +92,7 @@ class SecurityHardeningTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val db = Room.inMemoryDatabaseBuilder(context, QrCashDatabase::class.java).allowMainThreadQueries().build()
     val v = vault()
-    val repo = LocalEcosystemRepository(db, v, moshi = moshi, requireConfirmedRegistration = false)
+    val repo = LocalEcosystemRepository(db, v, moshi = moshi, requireConfirmedRegistration = false, fiscalReviewer = { _, _, _, _, cents -> com.example.domain.referrals.FiscalReview.Approved(cents) })
     val password = "SecureBackup#123"
     val adapter = moshi.adapter(LocalBackupSnapshot::class.java)
     fun fiscalKey(suffix: String): String {

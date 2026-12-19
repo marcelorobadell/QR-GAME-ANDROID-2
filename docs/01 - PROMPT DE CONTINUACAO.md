@@ -1,5 +1,12 @@
 # 01 — Prompt de Continuação (Handover Técnico)
 
+## 19/12/2026 — Scanner e conferência do valor
+
+Removidos os exemplos de R$ 246 e a liberação pelo total declarado. Câmera e importação preservam a leitura já testada. A solicitação permanece pendente até a aprovação privada, com um único registro aprovado por chave na base de homologação. O crédito usa o total conferido.
+
+Validados localmente a sintaxe do Worker e o teste SQLite de concorrência, imutabilidade e anonimização. O CI da branch cobre a montagem do APK e os testes Android afetados. Pendentes o resultado do CI, a configuração de FISCAL_DB, a publicação em staging e o teste com duas contas no dispositivo. Procedimento técnico em [conferência fiscal](../cloudflare-worker/fiscal/README.md).
+
+
 > **Continuidade vigente — 14/12/2026, 22h51:** consultar primeiro [31 — Continuidade MVP e liberação Google Play](31%20-%20CONTINUIDADE%20MVP%20E%20LIBERACAO%20GOOGLE%20PLAY.md). Este é o estado consolidado após confronto com código, CI e infraestrutura. Próximo item: **05 — configuração definitiva do AdMob**. Política pública publicada, canal externo definido; exclusão em produção, assinatura/AAB adiados para a fase final. Mudança de visibilidade do registro dispensada conforme decisão registrada em docs/01 e docs/11, sem atestar conformidade dos dados. AdMob: seis aceites preservados, 07 aprovado no cenário observado, critério de botão no cadastro não aplicável; validação UMP obrigatória regional pendente conforme aplicabilidade. As seções abaixo são histórico e não devem reabrir atividades aprovadas.
 
 > **Leitura obrigatória vigente (14/12/2026):** [Estado atual e rastreabilidade](20%20-%20ESTADO%20ATUAL%20E%20RASTREABILIDADE.md). As seções cronológicas seguintes preservam o histórico; instruções antigas de aguardar correções já realizadas não são comandos vigentes.

@@ -199,7 +199,15 @@ sealed class RemoteDeleteOutcome {
  * Contrato definitivo do cliente QR Friends integrado à API Cloudflare Worker (qr-game-api v1.2.0).
  * Nenhum segredo, PAT ou senha local trafega por este contrato.
  */
+sealed class FiscalReview {
+  data class Approved(val cents: Long) : FiscalReview()
+  data object Pending : FiscalReview()
+  data object Duplicate : FiscalReview()
+  data object Offline : FiscalReview()
+}
+
 interface ReferralRegistryGateway {
+  suspend fun reviewFiscal(id: String, alias: String, claim: String, key: String, cents: Long): FiscalReview = FiscalReview.Offline
   suspend fun checkReferralPrivacy(referralId: String, keyAlias: String, eventIds: List<String>): RemotePrivacyOutcome =
     RemotePrivacyOutcome.Unavailable("Reconciliação de privacidade indisponível.")
 

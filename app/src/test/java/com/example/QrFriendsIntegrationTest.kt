@@ -313,7 +313,7 @@ class QrFriendsIntegrationTest {
     }
 
     val gateway = QrFriendsApiGateway(crypto = crypto, transport = transport, moshi = moshi, nowEpochSecondsProvider = { 1760000000L })
-    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi, requireConfirmedRegistration = false)
+    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi, requireConfirmedRegistration = false, fiscalReviewer = { _, _, _, _, cents -> com.example.domain.referrals.FiscalReview.Approved(cents) })
 
     try {
       runBlocking {
@@ -406,7 +406,7 @@ class QrFriendsIntegrationTest {
     }
 
     val gateway = QrFriendsApiGateway(crypto = crypto, transport = transport, moshi = moshi, nowEpochSecondsProvider = { 1760000000L })
-    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi)
+    val repo = LocalEcosystemRepository(database = db, cryptoVault = vault, qrFriendsCrypto = crypto, referralGateway = gateway, moshi = moshi, fiscalReviewer = { _, _, _, _, cents -> com.example.domain.referrals.FiscalReview.Approved(cents) })
 
     try {
       runBlocking {
@@ -656,6 +656,7 @@ class QrFriendsIntegrationTest {
       }
     }
     val repoA = LocalEcosystemRepository(
+      fiscalReviewer = { _, _, _, _, cents -> com.example.domain.referrals.FiscalReview.Approved(cents) },
       database = db1,
       cryptoVault = vault,
       qrFriendsCrypto = cryptoDeviceA,
@@ -712,6 +713,7 @@ class QrFriendsIntegrationTest {
       }
     }
     val repoA = LocalEcosystemRepository(
+      fiscalReviewer = { _, _, _, _, cents -> com.example.domain.referrals.FiscalReview.Approved(cents) },
       database = db1,
       cryptoVault = vault,
       qrFriendsCrypto = cryptoDeviceA,

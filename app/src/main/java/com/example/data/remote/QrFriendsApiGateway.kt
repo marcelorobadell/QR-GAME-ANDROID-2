@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.domain.referrals.FiscalReview
 import com.example.data.security.QrFriendsCrypto
 import com.example.domain.referrals.PublicReferralEventEntry
 import com.example.domain.referrals.ReferralIdAvailability
@@ -729,6 +730,22 @@ class QrFriendsApiGateway(
       else ->
         RemoteKeyRotateOutcome.TransientError(err.code ?: "HTTP_${resp.statusCode}", err.message ?: "Falha temporária na rotação.")
     }
+  }
+
+  override suspend fun reviewFiscal(id: String, alias: String, claim: String, key: String, cents: Long): FiscalReview = withContext(Dispatchers.IO) {
+    if (alias.isBlank()) return@withContext FiscalReview.Offline
+    val raw = JSONObject().put("claim_id", claim).put("access_key", key).put("declared_cents", cents)
+      .toString().toByteArray(StandardCharsets.UTF_8)
+    val response = executeSignedPostWithClockRetry("/v1/receipts/review", id, alias, raw) ?: return@withContext FiscalReview.Offline
+    if (response.statusCode == 409 && parseError(response.bodyText).code == "ALREADY_CLAIMED") return@withContext FiscalReview.Duplicate
+    val root = runCatching { JSONObject(response.bodyText) }.getOrNull()
+    val data = root?.optJSONObject("data")
+    if (response.statusCode != 200 || root?.opt("ok") != true || data == null || data.opt("id") != id ||
+      data.opt("claim_id") != claim || data.opt("key_hash") != com.example.domain.fiscal.NfeQrParser.sha256(key) ||
+      !data.has("confirmed_cents")) return@withContext FiscalReview.Offline
+    if (data.isNull("confirmed_cents")) return@withContext FiscalReview.Pending
+    val amount = data.opt("confirmed_cents").toString().toLongOrNull()
+    if (amount != null && amount in 1L..10_000_000_000L) FiscalReview.Approved(amount) else FiscalReview.Offline
   }
 
   override suspend fun checkReferralPrivacy(referralId: String, keyAlias: String, eventIds: List<String>): RemotePrivacyOutcome = withContext(Dispatchers.IO) {

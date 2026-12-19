@@ -159,7 +159,9 @@ class StartupMigrationAndCrashAuditTest {
 
     val accountId: String
     try {
+      var approved = false
       val repo1 = LocalEcosystemRepository(
+        fiscalReviewer = { _, _, _, _, _ -> if (approved) com.example.domain.referrals.FiscalReview.Approved(500_000L) else com.example.domain.referrals.FiscalReview.Pending },
         database = db1,
         cryptoVault = vault,
         moshi = moshi,
@@ -196,7 +198,12 @@ class StartupMigrationAndCrashAuditTest {
         val key2 = validNfceKey("3002")
         val scannedUrl = "https://example.invalid/nfce?p=$key1|2|1|1|TEST"
         assertTrue(repo1.submitFiscalScan(scannedUrl) is FiscalScanOutcome.Invalid)
-        val scan1 = repo1.submitFiscalScan(scannedUrl, purchaseCentsOverride = 500_000L)
+        val before = db1.walletDao().getWallet(accountId)
+        assertTrue(repo1.submitFiscalScan(scannedUrl, purchaseCentsOverride = 180L) is FiscalScanOutcome.Pending)
+        assertEquals(before, db1.walletDao().getWallet(accountId))
+        approved = true
+        val scan1 = repo1.submitFiscalScan(scannedUrl, purchaseCentsOverride = 180L)
+        assertEquals(500_000L, (scan1 as FiscalScanOutcome.Accepted).receipt.purchaseAmountCents)
         assertTrue(scan1 is FiscalScanOutcome.Accepted)
         val dupScan = repo1.submitFiscalScan(key1, purchaseCentsOverride = 500_000L)
         assertTrue(dupScan is FiscalScanOutcome.Duplicate)

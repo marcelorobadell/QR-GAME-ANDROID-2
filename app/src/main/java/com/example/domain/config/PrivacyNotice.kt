@@ -16,6 +16,8 @@ Você pode exportar um backup protegido por senha no Perfil. Veja abaixo como o 
 
   val body = """O QR Cash Game (QR Game Cash) é um jogo de economia virtual. QR Coin, U${'$'}-D e QR-XP não são dinheiro real, não são transferíveis entre jogadores e não podem ser sacados.
 
+Conferência fiscal: ao tocar em Enviar para conferência, a chave de acesso e o total declarado seguem para uma fila privada do serviço, vinculada à conta. A revisão verifica a autorização e o total. Uma nota aprovada recebe um único registro de recompensa. Na exclusão da conta, as solicitações pendentes são removidas e o vínculo da conta e a chave legível são apagados dos registros aprovados. O identificador da nota é mantido para impedir crédito duplicado.
+
 Dados da conta: usuário, nome de exibição, versão protegida da senha, carteira, notas fiscais, histórico, preferências e progresso são mantidos no dispositivo. A foto de perfil é opcional e fica apenas neste aparelho. Ela é removida quando você exclui a conta e não integra o arquivo de backup exportado. Chaves fiscais são protegidas pelo cofre do aplicativo. Os backups externos são criptografados e escolhidos pelo usuário. A câmera e o seletor de imagens servem à leitura fiscal. A validação é estrutural, não uma confirmação da SEFAZ.
 
 QR Friends: para registrar e sincronizar a conta, são enviados ID numérico, chave pública ECDSA, ID do indicador quando informado e dados técnicos de autenticação. IDs, chaves públicas, relações de indicação e datas integram um registro público no GitHub. Não informe CPF, telefone ou outros dados pessoais como ID. Senha, chave privada, notas e saldos não são enviados a esse registro. A conexão usa HTTPS; o serviço Cloudflare/GitHub pode tratar IP e registros técnicos de conexão e segurança.

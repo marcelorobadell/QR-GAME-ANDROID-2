@@ -1094,6 +1094,13 @@ async function handleUsersDelete(env, request, rawBody) {
   const matches = d => d && d.id_hash === idHash && d.key_hash === keyHash &&
     sameLineage(d.lineage, proof);
   const completed = record?.status === "complete" && !hasReferences(snapshot, id) && snapshot.deleted_users.some(matches);
+  if (env.FISCAL_DB) {
+    await env.FISCAL_DB.batch([
+      env.FISCAL_DB.prepare("INSERT OR IGNORE INTO fiscal_closed_owners VALUES (?)").bind(idHash),
+      env.FISCAL_DB.prepare("DELETE FROM fiscal_claims WHERE owner_hash=? AND confirmed_cents IS NULL").bind(idHash),
+      env.FISCAL_DB.prepare("UPDATE fiscal_claims SET owner_hash=NULL, access_key=NULL WHERE owner_hash=?").bind(idHash),
+    ]);
+  }
   if (completed) {
     return ok({ deleted: true, completed: true, already_deleted: true, id, deleted_at: deletedAt,
       referrals_anonymized: 0, registry_updated: false, commit: null, server_time: nowSec() });
@@ -1195,6 +1202,38 @@ async function handle(request, env) {
       return await executeMutation(env, request);
     }
 
+    if (path === "/v1/receipts/review") {
+      if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
+      assertJsonContentType(request);
+      await enforceRateLimit(env, "receipt:" + ipHash, 60, 60);
+      if (!env.FISCAL_DB) throw new ApiError(503, "REVIEW_OFFLINE", "Revisão indisponível.");
+      const raw = await readBoundedBody(request);
+      const { user } = await authenticate(env, request, raw);
+      const { claim_id, access_key, declared_cents } = parseJsonBody(raw);
+      if (typeof claim_id !== "string" || !/^rcp-[a-f0-9-]{36}$/.test(claim_id) ||
+          typeof access_key !== "string" || !/^\d{44}$/.test(access_key) ||
+          !Number.isSafeInteger(declared_cents) || declared_cents < 1 || declared_cents > 10000000000) {
+        throw new ApiError(422, "INVALID_CLAIM", "Solicitação inválida.");
+      }
+      const db = env.FISCAL_DB;
+      const owner = await tombstoneIdHash(env, user.id);
+      const hash = await sha256Hex(access_key);
+      const [, own, awarded] = await db.batch([
+        db.prepare(`INSERT OR IGNORE INTO fiscal_claims(claim_id,owner_hash,key_hash,access_key,declared_cents)
+          SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM fiscal_closed_owners WHERE owner_hash=?)
+          AND NOT EXISTS (SELECT 1 FROM fiscal_claims WHERE key_hash=? AND confirmed_cents IS NOT NULL)
+          AND (SELECT count(*) FROM fiscal_claims WHERE owner_hash=? AND confirmed_cents IS NULL)<100`)
+          .bind(claim_id, owner, hash, access_key, declared_cents, owner, hash, owner),
+        db.prepare("SELECT claim_id,confirmed_cents FROM fiscal_claims WHERE owner_hash=? AND key_hash=? AND claim_id=?").bind(owner, hash, claim_id),
+        db.prepare("SELECT claim_id FROM fiscal_claims WHERE key_hash=? AND confirmed_cents IS NOT NULL").bind(hash),
+      ]);
+      const row = own.results[0], award = awarded.results[0];
+      if (award && (!row || award.claim_id !== claim_id))
+        throw new ApiError(409, "ALREADY_CLAIMED", "Nota já apresentada.");
+      if (!row) throw new ApiError(429, "CLAIM_UNAVAILABLE", "Solicitação indisponível.");
+      return ok({ id: user.id, claim_id, key_hash: hash, confirmed_cents: row.confirmed_cents });
+    }
+
     if (path === "/v1/referrals/sync") {
       if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use POST.");
       await enforceRateLimit(env, "sync:" + ipHash, 120, 60);
@@ -1233,3 +1272,4 @@ export default {
     return handle(request, env);
   },
 };
+

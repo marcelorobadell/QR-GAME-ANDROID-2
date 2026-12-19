@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import com.example.domain.referrals.FiscalReview
 import androidx.room.withTransaction
 import com.example.data.remote.DisconnectedTestTransport
 import com.example.data.remote.QrFriendsApiGateway
@@ -75,6 +76,7 @@ import java.util.UUID
 
 sealed class FiscalScanOutcome {
   data class Accepted(val receipt: FiscalReceipt, val parsed: ParsedFiscalKey) : FiscalScanOutcome()
+  data class Pending(val message: String) : FiscalScanOutcome()
   data class Duplicate(val reason: String) : FiscalScanOutcome()
   data class Invalid(val reason: String) : FiscalScanOutcome()
 }
@@ -188,6 +190,7 @@ class LocalEcosystemRepository(
   // AppContainer enables this for the real application; old isolated fixtures model legacy API contracts.
   private val requirePrivacyReconciliation: Boolean = false,
   private val profilePhotos: ProfilePhotoStore? = null,
+  private val fiscalReviewer: suspend (String, String, String, String, Long) -> FiscalReview = referralGateway::reviewFiscal,
 ) {
   private val activeAccountId = MutableStateFlow<String?>(null)
   private val _lastXpEvent = MutableStateFlow<QrXpMicrointeractionEvent?>(null)
@@ -837,27 +840,44 @@ class LocalEcosystemRepository(
     }
     val parsed = (parsedResult as FiscalParseResult.Valid).data
 
-    // Contrato futuro de consulta fiscal externa (nesta etapa retorna NotConfiguredLocalOnly)
-    externalFiscalGateway.verifyReceiptOnline(parsed.accessKey, parsed.ufSigla)
-
+    val claimed = parsed.extractedAmountCents ?: purchaseCentsOverride
+    if (claimed == null || claimed !in 1L..10_000_000_000L)
+      return@withContext FiscalScanOutcome.Invalid("Informe o total da nota com até duas casas decimais.")
+    val account = database.accountDao().getById(accountId) ?: return@withContext FiscalScanOutcome.Invalid("Conta indisponível.")
     val nowMs = nowEpochMsProvider()
-    var leveledUpTier: UserLevelTier? = null
-
-    val outcome = database.withTransaction {
-      if (database.receiptDao().countByAccessKeyHash(accountId, parsed.accessKeyHash) > 0) {
-        return@withTransaction FiscalScanOutcome.Duplicate(
-          "Chave fiscal já registrada nesta conta (${parsed.ufSigla} • nº ${parsed.documentNumber}).",
-        )
+    val receiptDao = database.receiptDao()
+    val candidate = database.withTransaction {
+      receiptDao.byHash(accountId, parsed.accessKeyHash) ?: LocalReceiptEntity(
+        id = "rcp-${UUID.randomUUID()}", accountId = accountId, accessKey = protectFiscalKey(parsed.accessKey),
+        accessKeyHash = parsed.accessKeyHash, merchantName = "Nota ${parsed.model.label}", merchantCategory = "",
+        uf = parsed.ufSigla, purchaseAmountCents = claimed, issuedAtLabel = formatNowLabel(nowMs),
+        qrCoinAwarded = 0L, statusName = ReceiptStatus.PENDING.name, createdAtEpochMs = nowMs,
+      ).also { receiptDao.insert(it) }
+    }
+    if (candidate.statusName != ReceiptStatus.PENDING.name) return@withContext FiscalScanOutcome.Duplicate("Nota já registrada.")
+    val review = fiscalReviewer(account.referralId, account.remoteKeyAlias.orEmpty(), candidate.id,
+      parsed.accessKey, candidate.purchaseAmountCents)
+    val effectiveCents = when (review) {
+      FiscalReview.Pending -> return@withContext FiscalScanOutcome.Pending("Nota em conferência, sem crédito. Leia novamente para consultar.")
+      FiscalReview.Offline -> return@withContext FiscalScanOutcome.Pending("Nota salva no aparelho, sem crédito. Leia novamente para tentar a conferência.")
+      FiscalReview.Duplicate -> {
+        val reason = "Esta nota já recebeu aprovação em outra solicitação."
+        database.withTransaction {
+          val current = receiptDao.byHash(accountId, parsed.accessKeyHash)
+          if (current != null && current.id == candidate.id && current.statusName == ReceiptStatus.PENDING.name)
+            receiptDao.updateReceipt(current.copy(statusName = ReceiptStatus.REJECTED.name, rejectionReason = reason))
+        }
+        return@withContext FiscalScanOutcome.Duplicate(reason)
       }
-
-      val account = database.accountDao().getById(accountId)
-        ?: return@withTransaction FiscalScanOutcome.Invalid("Conta não encontrada.")
-      val wallet = verifiedWallet(accountId)
-        ?: return@withTransaction FiscalScanOutcome.Invalid("Carteira não encontrada.")
-
-      val effectiveCents = parsed.extractedAmountCents?.takeIf { it > 0L }
-        ?: purchaseCentsOverride?.takeIf { it > 0L }
-        ?: return@withTransaction FiscalScanOutcome.Invalid("Informe o valor real da nota fiscal. Nenhum crédito foi registrado.")
+      is FiscalReview.Approved -> review.cents
+    }
+    var leveledUpTier: UserLevelTier? = null
+    val outcome = database.withTransaction {
+      val current = receiptDao.byHash(accountId, parsed.accessKeyHash)
+      if (current == null || current.id != candidate.id || current.statusName != ReceiptStatus.PENDING.name)
+        return@withTransaction FiscalScanOutcome.Duplicate("Nota já processada.")
+      val account = database.accountDao().getById(accountId) ?: return@withTransaction FiscalScanOutcome.Invalid("Conta não encontrada.")
+      val wallet = verifiedWallet(accountId) ?: return@withTransaction FiscalScanOutcome.Invalid("Carteira não encontrada.")
       val effectiveMerchant = merchantNameOverride?.trim()?.takeIf { it.isNotBlank() }
         ?: "Estabelecimento ${parsed.model.label} (${parsed.ufSigla})"
       val rewardQrCoin = ExactEconomyMath.calculateDemoCashbackQrCoins(
@@ -867,7 +887,7 @@ class LocalEcosystemRepository(
       val xpGain = EconomyRulesConfig.FISCAL_SCAN_XP_REWARD
 
       val receiptEntity = LocalReceiptEntity(
-        id = "rcp-${UUID.randomUUID().toString().take(8)}",
+        id = candidate.id,
         accountId = accountId,
         accessKey = protectFiscalKey(parsed.accessKey),
         accessKeyHash = parsed.accessKeyHash,
@@ -880,7 +900,7 @@ class LocalEcosystemRepository(
         statusName = ReceiptStatus.VALIDATED.name,
         createdAtEpochMs = nowMs,
       )
-      database.receiptDao().insert(receiptEntity)
+      receiptDao.updateReceipt(receiptEntity)
 
       val oldLevel = EconomyRulesConfig.computeLevel(wallet.qrXpBalance)
       val newQrCoin = wallet.qrCoinBalance + rewardQrCoin

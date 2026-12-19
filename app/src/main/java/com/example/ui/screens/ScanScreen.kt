@@ -144,7 +144,6 @@ fun ScanScreen(
   var moveToAmount by remember { mutableStateOf(false) }
   var hasTorch by remember { mutableStateOf(false) }
   val amountLocation = remember { BringIntoViewRequester() }
-  var demoCounter by remember { mutableIntStateOf(1) }
 
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
@@ -161,9 +160,9 @@ fun ScanScreen(
         showManualEntry = true
         moveToAmount = true
         scanMessage = if (result.data.extractedAmountCents == null) {
-          "QR lido. Informe o total da nota para confirmar."
+          "QR lido. Informe o total da compra para enviar à conferência."
         } else {
-          "QR lido. Confira o valor e confirme."
+          "QR lido. Confira o valor e envie a nota para conferência."
         }
       }
     }
@@ -199,7 +198,7 @@ fun ScanScreen(
   val extractedCents = (liveParsePreview as? FiscalParseResult.Valid)?.data?.extractedAmountCents
   val enteredCents = remember(manualPurchaseReais) {
     runCatching {
-      manualPurchaseReais.trim().replace(",", ".").toBigDecimal().movePointRight(2).longValueExact()
+      manualPurchaseReais.trim().also { require(it.matches(Regex("""[0-9]+([,.][0-9]{1,2})?"""))) }.replace(",", ".").toBigDecimal().movePointRight(2).longValueExact()
     }.getOrNull()?.takeIf { it > 0L }
   }
   LaunchedEffect(lastScannedReceipt) {
@@ -221,27 +220,6 @@ fun ScanScreen(
     ),
     label = "laser_y",
   )
-
-  fun generateSampleValidKey(sequence: Int): String {
-    val docNum = "%09d".format(1230 + sequence)
-    val cnf = "%08d".format(9000 + sequence)
-    val prefix43 = "3526121122233300018165001${docNum}1$cnf"
-    val dv = NfeQrParser.computeModulo11Dv(prefix43)
-    return "$prefix43$dv"
-  }
-
-  fun runSampleValidScan() {
-    if (isProcessing) return
-    isProcessing = true
-    scope.launch {
-      delay(450)
-      isProcessing = false
-      if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-      val sampleKey = generateSampleValidKey(demoCounter)
-      demoCounter += 1
-      onSubmitFiscalPayload(sampleKey, "Supermercado Estrela", 24_600L)
-    }
-  }
 
   fun runParsedSubmission(rawPayload: String, amountCents: Long?) {
     if (isProcessing) return
@@ -480,28 +458,6 @@ fun ScanScreen(
           color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
       }
 
-      if (com.example.BuildConfig.DEBUG) Button(
-        onClick = { runSampleValidScan() },
-        enabled = !isProcessing,
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(56.dp)
-          .testTag("scan_simulate_button"),
-        shape = RoundedCornerShape(20.dp),
-        colors = ButtonDefaults.buttonColors(
-          containerColor = colors.cyanNeon,
-          contentColor = Color(0xFF080A14),
-        ),
-      ) {
-        Icon(Icons.Filled.QrCodeScanner, contentDescription = null)
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-          text = "Testar Leitura NFC-e (R\$ 246,00)",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -561,14 +517,7 @@ fun ScanScreen(
               color = colors.textPrimary,
               modifier = Modifier.weight(1f),
             )
-            if (com.example.BuildConfig.DEBUG) TextButton(
-              onClick = {
-                manualPayloadOrKey = "https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx?p=${generateSampleValidKey(99)}|2|1|1|DEMO"
-              },
-              modifier = Modifier.testTag("scan_prefill_valid_qr_btn"),
-            ) {
-              Text("Exemplo QR", color = colors.cyanNeon)
-            }
+
           }
 
           Spacer(modifier = Modifier.height(8.dp))
@@ -620,7 +569,7 @@ fun ScanScreen(
                       Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = colors.emeraldCredit, modifier = Modifier.size(16.dp))
                       Spacer(modifier = Modifier.width(6.dp))
                       Text(
-                        text = "${info.model.label} • UF ${info.ufSigla} • Módulo-11 OK",
+                        text = "${info.model.label} • UF ${info.ufSigla} • Chave identificada",
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.emeraldCredit,
                       )
@@ -663,6 +612,7 @@ fun ScanScreen(
           }
 
           Spacer(modifier = Modifier.height(12.dp))
+          Text("Ao enviar, a chave e o valor informado seguem para conferência privada. O crédito depende do total confirmado.", color = colors.textSecondary)
           Button(
             onClick = {
               runParsedSubmission(manualPayloadOrKey, extractedCents ?: enteredCents)
@@ -673,7 +623,7 @@ fun ScanScreen(
               .minimumInteractiveComponentSize()
               .testTag("scan_manual_submit_btn"),
           ) {
-            Text("Validar e Registrar Nota Fiscal")
+            Text("Enviar para conferência")
           }
         }
       }

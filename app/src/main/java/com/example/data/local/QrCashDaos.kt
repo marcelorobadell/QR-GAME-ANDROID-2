@@ -54,6 +54,12 @@ interface LocalWalletDao {
 
 @Dao
 interface LocalReceiptDao {
+  @Query("SELECT * FROM local_receipts WHERE accountId=:accountId AND accessKeyHash=:hash")
+  suspend fun byHash(accountId: String, hash: String): LocalReceiptEntity?
+
+  @Update
+  suspend fun updateReceipt(receipt: LocalReceiptEntity)
+
   @Query("SELECT * FROM local_receipts WHERE accountId = :accountId ORDER BY createdAtEpochMs DESC")
   fun observeReceipts(accountId: String): Flow<List<LocalReceiptEntity>>
 

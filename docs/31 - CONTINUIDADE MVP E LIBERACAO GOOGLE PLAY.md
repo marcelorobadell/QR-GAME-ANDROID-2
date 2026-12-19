@@ -1,4 +1,11 @@
 # 31 — Continuidade do MVP e liberação Google Play
+
+## 19/12/2026 — Scanner e conferência do valor
+
+Removidos os exemplos de R$ 246 e a liberação pelo total declarado. Câmera e importação preservam a leitura já testada. A solicitação permanece pendente até a aprovação privada, com um único registro aprovado por chave na base de homologação. O crédito usa o total conferido.
+
+Validados localmente a sintaxe do Worker e o teste SQLite de concorrência, imutabilidade e anonimização. O CI da branch cobre a montagem do APK e os testes Android afetados. Pendentes o resultado do CI, a configuração de FISCAL_DB, a publicação em staging e o teste com duas contas no dispositivo. Procedimento técnico em [conferência fiscal](../cloudflare-worker/fiscal/README.md).
+
 **Data de referência original:** 14/12/2026, 22h51 BRT. **Atualização de continuidade:** 15/12/2026. **Status:** desenvolvimento essencial encerrado por aceite do proprietário; configuração administrativa AdMob encerrada no escopo executável agora; retomar a preparação da publicação na Google Play Console pela atividade 06 da seção 5, sem repetir a preparação técnica já realizada. Este documento é o ponto de entrada vigente. As instruções e estados cronológicos anteriores são históricos; não executar novamente atividades aprovadas.
 
 
