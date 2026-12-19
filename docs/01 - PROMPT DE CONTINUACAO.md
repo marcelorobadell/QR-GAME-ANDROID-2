@@ -220,3 +220,7 @@ A [execução 50351669050](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/
 Base de QA `55f68c5`. Câmera e galeria agora alimentam o mesmo leitor QR embarcado. Ao reconhecer uma nota, o app abre a conferência antes de registrá-la. A entrada manual permanece disponível. Para NFC-e, o parâmetro de ambiente não fornece o valor da compra; pedir o total quando ele não estiver disponível. A lógica de registro, recompensa e duplicidade existente foi reutilizada.
 
 A foto fornecida e a captura do visor foram decodificadas novamente com ZXing-C++ fora do aplicativo e produziram a mesma URL. A versão Java embarcada é validada pelo CI com dados sintéticos. Os anexos reais não integram o repositório. Após o aviso do proprietário, conferir os testes e o novo APK de homologação. Pendentes os testes físicos de proporção, leitura ao vivo, galeria e retorno do segundo plano. Detalhes e referências no documento 31.
+
+### Resultado do QA do scanner e observações de campo — 19/12/2026
+
+A [execução 50491386185](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50491386185) aprovou o commit `e322acc8`: 8 testes, 0 falhas e 0 ignorados. O proprietário confirmou a leitura pela câmera no aparelho. A nova evidência mostra que o formulário aceita valor autodeclarado e que o botão de demonstração de R$ 246,00 causa confusão. O índice de unicidade no Room protege por conta e chave; a exclusividade global e a comprovação do total no Android permanecem pendentes. A validação do scanner não homologa a concessão de créditos com valores autodeclarados.
