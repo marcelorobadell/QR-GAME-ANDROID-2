@@ -734,7 +734,13 @@ class QrFriendsApiGateway(
 
   override suspend fun reviewFiscal(id: String, alias: String, claim: String, key: String, cents: Long): FiscalReview = withContext(Dispatchers.IO) {
     if (alias.isBlank()) return@withContext FiscalReview.Offline
-    val raw = JSONObject().put("claim_id", claim).put("access_key", key).put("declared_cents", cents)
+    val pushToken = runCatching {
+      val context = com.google.firebase.FirebaseApp.getInstance().applicationContext
+      if (!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) null
+      else com.google.android.gms.tasks.Tasks.await(com.google.firebase.messaging.FirebaseMessaging.getInstance().token,
+        3, java.util.concurrent.TimeUnit.SECONDS)
+    }.getOrNull()
+    val raw = JSONObject().put("claim_id", claim).put("access_key", key).put("declared_cents", cents).put("push_token", pushToken)
       .toString().toByteArray(StandardCharsets.UTF_8)
     val response = executeSignedPostWithClockRetry("/v1/receipts/review", id, alias, raw) ?: return@withContext FiscalReview.Offline
     if (response.statusCode == 409 && parseError(response.bodyText).code == "ALREADY_CLAIMED") return@withContext FiscalReview.Duplicate

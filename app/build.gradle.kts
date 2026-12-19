@@ -28,6 +28,7 @@ val debugAdmobApp = if (umpTestEea && umpTestAppId.isNotEmpty()) umpTestAppId el
 val admobApp = providers.gradleProperty("admobAppId").orElse("").get().trim()
 val admobBanner = providers.gradleProperty("admobBannerId").orElse("").get().trim()
 val admobRewarded = providers.gradleProperty("admobRewardedId").orElse("").get().trim()
+val interstitialId = providers.gradleProperty("admobInterstitialId").orElse("").get().trim()
 val appIdValid = Regex("ca-app-pub-[0-9]{16}~[0-9]{10}").matches(admobApp)
 val publisher = admobApp.substringBefore("~")
 val liveAdsConfigured = appIdValid && publisher != "ca-app-pub-3940256099942544" &&
@@ -78,6 +79,8 @@ android {
       buildConfigField("String", "ADMOB_APP_ID", "\"$safeAppId\"")
       buildConfigField("String", "ADMOB_BANNER_ID", if (liveAdsConfigured) "\"$admobBanner\"" else "\"\"")
       buildConfigField("String", "ADMOB_REWARDED_ID", if (liveAdsConfigured) "\"$admobRewarded\"" else "\"\"")
+      val interstitial = interstitialId.takeIf { liveAdsConfigured && it.startsWith("$publisher/") && Regex("ca-app-pub-[0-9]{16}/[0-9]{10}").matches(it) } ?: ""
+      buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$interstitial\"")
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -91,6 +94,7 @@ android {
       buildConfigField("boolean", "UMP_TEST_EEA", umpTestEea.toString())
       buildConfigField("boolean", "UMP_TEST_RESET", umpTestReset.toString())
       buildConfigField("String", "UMP_TEST_DEVICE_HASH", "\"$umpTestDeviceHash\"")
+      buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
       manifestPlaceholders["admobAppId"] = debugAdmobApp
       buildConfigField("String", "ADMOB_APP_ID", "\"$debugAdmobApp\"")
       buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobTestBanner\"")
@@ -138,6 +142,9 @@ dependencies {
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
+  implementation("com.google.mlkit:text-recognition:16.0.1")
+  implementation("com.google.firebase:firebase-messaging:24.1.1")
+  implementation("androidx.work:work-runtime-ktx:2.10.1")
   implementation(libs.androidx.camera.camera2)
   implementation(libs.androidx.camera.core)
   implementation(libs.androidx.camera.lifecycle)

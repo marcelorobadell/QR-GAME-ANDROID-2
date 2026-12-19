@@ -1097,6 +1097,7 @@ async function handleUsersDelete(env, request, rawBody) {
   if (env.FISCAL_DB) {
     await env.FISCAL_DB.batch([
       env.FISCAL_DB.prepare("INSERT OR IGNORE INTO fiscal_closed_owners VALUES (?)").bind(idHash),
+      env.FISCAL_DB.prepare("DELETE FROM fiscal_push WHERE claim_id IN (SELECT claim_id FROM fiscal_claims WHERE owner_hash=?)").bind(idHash),
       env.FISCAL_DB.prepare("DELETE FROM fiscal_claims WHERE owner_hash=? AND confirmed_cents IS NULL").bind(idHash),
       env.FISCAL_DB.prepare("UPDATE fiscal_claims SET owner_hash=NULL, access_key=NULL WHERE owner_hash=?").bind(idHash),
     ]);
@@ -1209,7 +1210,7 @@ async function handle(request, env) {
       if (!env.FISCAL_DB) throw new ApiError(503, "REVIEW_OFFLINE", "Revisão indisponível.");
       const raw = await readBoundedBody(request);
       const { user } = await authenticate(env, request, raw);
-      const { claim_id, access_key, declared_cents } = parseJsonBody(raw);
+      const { claim_id, access_key, declared_cents, push_token } = parseJsonBody(raw);
       if (typeof claim_id !== "string" || !/^rcp-[a-f0-9-]{36}$/.test(claim_id) ||
           typeof access_key !== "string" || !/^\d{44}$/.test(access_key) ||
           !Number.isSafeInteger(declared_cents) || declared_cents < 1 || declared_cents > 10000000000) {
@@ -1231,6 +1232,11 @@ async function handle(request, env) {
       if (award && (!row || award.claim_id !== claim_id))
         throw new ApiError(409, "ALREADY_CLAIMED", "Nota já apresentada.");
       if (!row) throw new ApiError(429, "CLAIM_UNAVAILABLE", "Solicitação indisponível.");
+      if (row.confirmed_cents == null && typeof push_token === "string" && /^[a-zA-Z0-9_:-]{20,512}$/.test(push_token)) {
+        await db.prepare(`INSERT INTO fiscal_push(claim_id,token) SELECT claim_id,? FROM fiscal_claims
+          WHERE claim_id=? AND owner_hash=? AND confirmed_cents IS NULL
+          ON CONFLICT(claim_id) DO UPDATE SET token=excluded.token`).bind(push_token, claim_id, owner).run();
+      }
       return ok({ id: user.id, claim_id, key_hash: hash, confirmed_cents: row.confirmed_cents });
     }
 
@@ -1267,7 +1273,53 @@ async function handle(request, env) {
   }
 }
 
+// FCM data messages wake reconciliation; the authenticated receipt endpoint owns the result.
+function base64url(value) {
+  return btoa(String.fromCharCode(...new Uint8Array(value))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+async function accessToken(service) {
+  const utf8 = new TextEncoder();
+  const encode = obj => base64url(utf8.encode(JSON.stringify(obj)));
+  const now = Math.floor(Date.now() / 1000);
+  const audience = "https://oauth2.googleapis.com/token";
+  const unsigned = encode({alg: "RS256", typ: "JWT"}) + "." + encode({
+    iss: service.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: audience, iat: now, exp: now + 3600,
+  });
+  const pem = service.private_key.replace(/-----[^-]+-----|\s/g, "");
+  const key = await crypto.subtle.importKey("pkcs8", Uint8Array.from(atob(pem), c => c.charCodeAt(0)),
+    {name: "RSASSA-PKCS1-v1_5", hash: "SHA-256"}, false, ["sign"]);
+  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, utf8.encode(unsigned));
+  const response = await fetch(audience, {method: "POST", body: new URLSearchParams({
+    grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: unsigned + "." + base64url(sig),
+  })});
+  if (!response.ok) throw Error("FCM authentication unavailable");
+  return (await response.json()).access_token;
+}
+
+async function dispatchReceiptPush(env) {
+  if (!env.FISCAL_DB || !env.FCM_SERVICE_ACCOUNT) return;
+  const db = env.FISCAL_DB;
+  const {results} = await db.prepare(`SELECT p.claim_id,p.token FROM fiscal_push p
+    JOIN fiscal_claims c ON c.claim_id=p.claim_id
+    WHERE EXISTS (SELECT 1 FROM fiscal_claims a WHERE a.key_hash=c.key_hash AND a.confirmed_cents IS NOT NULL)
+    ORDER BY p.rowid LIMIT 20`).all();
+  if (!results.length) return;
+  const service = JSON.parse(env.FCM_SERVICE_ACCOUNT);
+  const bearer = await accessToken(service);
+  for (const {claim_id, token} of results) {
+    const res = await fetch("https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(service.project_id) + "/messages:send", {
+      method: "POST", headers: {Authorization: "Bearer " + bearer, "Content-Type": "application/json"},
+      body: JSON.stringify({message: {token, data: {claim_id}, android: {priority: "high"}}}),
+    });
+    const invalidToken = res.status === 404 && (await res.json()).error?.details?.some(e => e.errorCode === "UNREGISTERED");
+    if (res.ok || invalidToken) await db.prepare("DELETE FROM fiscal_push WHERE claim_id=? AND token=?").bind(claim_id, token).run();
+  }
+}
+
 export default {
+  async scheduled(_event, env, ctx) { ctx.waitUntil(dispatchReceiptPush(env)); },
   async fetch(request, env) {
     return handle(request, env);
   },

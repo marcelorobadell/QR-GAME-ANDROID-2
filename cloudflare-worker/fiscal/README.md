@@ -23,3 +23,9 @@ O aplicativo consulta o resultado ao reenviar a nota e registra o crédito na ca
 ## Verificação
 
 Execute `python3 cloudflare-worker/fiscal/test_schema.py` para testar aprovações concorrentes, valor divergente, retenção e imutabilidade em SQLite. Teste em staging o ciclo completo de pendência, aprovação pelo total oficial e nova leitura em duas contas antes de liberar.
+
+### Foto, prazo e notificações — 19/12/2026
+
+O OCR latino é embarcado. A foto temporária é lida no aparelho. O aplicativo identifica a mesma chave pela impressão ou pelo QR, extrai um total rotulado e agenda a primeira consulta após 60 a 300 segundos. A entrega efetiva depende do Android, da rede e da aprovação pelo operador. O histórico exibe a pendência. Uma reapresentação no mesmo aparelho recebe aviso de recusa separado, preservando o pedido original. A base D1 arbitra conflitos entre instalações.
+
+Em staging, aplicar novamente schema.sql e configurar o agendamento do Worker a cada minuto (`[triggers]` com `crons = ["* * * * *"]`). Definir o segredo FCM_SERVICE_ACCOUNT no Worker com a conta de serviço autorizada a enviar pelo Firebase Cloud Messaging HTTP v1. Configurar FIREBASE_ANDROID_STAGING no GitHub com o conteúdo do google-services.json para o applicationId de QA. O envio transporta apenas o identificador aleatório do pedido. O Android reconcilia o resultado pelo endpoint autenticado antes de notificar. Sem Firebase a tarefa persistente consulta o mesmo endpoint e gera notificação no aparelho. Não há liberação de saldo pelo temporizador.

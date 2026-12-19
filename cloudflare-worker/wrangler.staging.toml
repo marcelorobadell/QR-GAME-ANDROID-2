@@ -22,3 +22,6 @@ new_sqlite_classes = ["RegistryState"]
 
 # GITHUB_TOKEN e TOMBSTONE_PEPPER são secrets separados, configurados
 # apenas no staging. Nunca incluir valores neste arquivo.
+
+[triggers]
+crons = ["* * * * *"]

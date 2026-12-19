@@ -136,14 +136,10 @@ fun ScanScreen(
   var autoFocusEnabled by remember { mutableStateOf(true) }
   var showManualEntry by rememberSaveable { mutableStateOf(false) }
   var manualPayloadOrKey by rememberSaveable { mutableStateOf("") }
-  var manualPurchaseReais by rememberSaveable { mutableStateOf("") }
-  var isProcessing by remember { mutableStateOf(false) }
   var pickerOpen by rememberSaveable { mutableStateOf(false) }
   var readingPhoto by remember { mutableStateOf(false) }
   var scanMessage by rememberSaveable { mutableStateOf<String?>(null) }
-  var moveToAmount by remember { mutableStateOf(false) }
   var hasTorch by remember { mutableStateOf(false) }
-  val amountLocation = remember { BringIntoViewRequester() }
 
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
@@ -151,30 +147,46 @@ fun ScanScreen(
     hasCameraPermission = granted
   }
 
+  var receiptKey by rememberSaveable { mutableStateOf<String?>(null) }
+  var receiptFile by rememberSaveable { mutableStateOf<String?>(null) }
+  var photographedTotal by rememberSaveable { mutableStateOf<Long?>(null) }
+  val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
   fun reviewDecoded(payload: String) {
     when (val result = NfeQrParser.parse(payload)) {
-      is FiscalParseResult.Invalid -> scanMessage = "QR lido. ${result.reason}"
+      is FiscalParseResult.Invalid -> scanMessage = result.reason
       is FiscalParseResult.Valid -> {
-        manualPayloadOrKey = payload
-        manualPurchaseReais = ""
-        showManualEntry = true
-        moveToAmount = true
-        scanMessage = if (result.data.extractedAmountCents == null) {
-          "QR lido. Informe o total da compra para enviar à conferência."
-        } else {
-          "QR lido. Confira o valor e envie a nota para conferência."
-        }
+        receiptKey = result.data.accessKey
+        photographedTotal = null
+        scanMessage = null
       }
     }
   }
-
+  fun readReceipt(uri: android.net.Uri, temporary: java.io.File? = null) {
+    val key = receiptKey ?: return
+    readingPhoto = true
+    scope.launch {
+      try {
+        photographedTotal = com.example.domain.fiscal.ReceiptPhoto.total(context, uri, key)
+        scanMessage = null
+      } catch (e: CancellationException) { throw e }
+      catch (e: Exception) { scanMessage = if (e is IllegalArgumentException) e.message else "Não foi possível ler a foto. Tente novamente." }
+      finally { readingPhoto = false; temporary?.delete() }
+    }
+  }
+  val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+    val file = receiptFile?.let { java.io.File(it) }
+    receiptFile = null
+    if (saved && file != null) readReceipt(android.net.Uri.fromFile(file), file) else file?.delete()
+  }
+  val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    if (uri != null) readReceipt(uri)
+  }
   val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     pickerOpen = false
     if (uri != null) {
       readingPhoto = true
       showManualEntry = false
       manualPayloadOrKey = ""
-      manualPurchaseReais = ""
       scanMessage = null
       scope.launch {
         try {
@@ -195,17 +207,10 @@ fun ScanScreen(
   val liveParsePreview = remember(manualPayloadOrKey) {
     if (manualPayloadOrKey.isBlank()) null else NfeQrParser.parse(manualPayloadOrKey)
   }
-  val extractedCents = (liveParsePreview as? FiscalParseResult.Valid)?.data?.extractedAmountCents
-  val enteredCents = remember(manualPurchaseReais) {
-    runCatching {
-      manualPurchaseReais.trim().also { require(it.matches(Regex("""[0-9]+([,.][0-9]{1,2})?"""))) }.replace(",", ".").toBigDecimal().movePointRight(2).longValueExact()
-    }.getOrNull()?.takeIf { it > 0L }
-  }
   LaunchedEffect(lastScannedReceipt) {
     if (lastScannedReceipt != null) {
       showManualEntry = false
       manualPayloadOrKey = ""
-      manualPurchaseReais = ""
       scanMessage = null
     }
   }
@@ -221,15 +226,40 @@ fun ScanScreen(
     label = "laser_y",
   )
 
-  fun runParsedSubmission(rawPayload: String, amountCents: Long?) {
-    if (isProcessing) return
-    isProcessing = true
-    scope.launch {
-      delay(450)
-      isProcessing = false
-      if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-      onSubmitFiscalPayload(rawPayload, null, amountCents)
+  if (receiptKey != null) {
+    androidx.activity.compose.BackHandler(enabled = !readingPhoto) { receiptKey = null }
+    Column(modifier = Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()).padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp)) {
+      Text("Foto da nota inteira", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
+      Text("Inclua o QR ou a chave de acesso e o valor total da compra.", color = colors.textSecondary)
+      if (readingPhoto) Text("Lendo a nota…", color = colors.textPrimary)
+      scanMessage?.let { Text(it, color = colors.textPrimary) }
+      photographedTotal?.let { cents ->
+        Text("Total da compra: " + java.text.NumberFormat.getCurrencyInstance(java.util.Locale.forLanguageTag("pt-BR")).format(java.math.BigDecimal.valueOf(cents, 2)), color = colors.textPrimary)
+        Button(onClick = {
+          onSubmitFiscalPayload(receiptKey!!, null, cents)
+          receiptKey = null
+          showManualEntry = false
+          scanMessage = null
+        }) { Text("Enviar nota") }
+      }
+      Button(enabled = !readingPhoto, onClick = {
+        if (!hasCameraPermission) cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        else runCatching {
+          val dir = java.io.File(context.cacheDir, "receipt-photos").apply { mkdirs() }
+          val file = java.io.File.createTempFile("nota-", ".jpg", dir)
+          receiptFile = file.absolutePath
+          camera.launch(androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".receiptphotos", file))
+        }.onFailure { scanMessage = "Câmera indisponível. Selecione uma foto." }
+      }) { Text("Fotografar nota inteira") }
+      OutlinedButton(enabled = !readingPhoto, onClick = { receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Escolher foto da nota") }
+      TextButton(enabled = !readingPhoto, onClick = { receiptKey = null; scanMessage = null }) { Text("Voltar") }
     }
+    LaunchedEffect(Unit) {
+      if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    return
   }
 
   Box(
@@ -275,9 +305,9 @@ fun ScanScreen(
           CameraScannerPreview(
             torchEnabled = torchEnabled,
             autoFocusEnabled = autoFocusEnabled,
-            analysisEnabled = !showManualEntry && !pickerOpen && !readingPhoto && !isProcessing && lastScannedReceipt == null,
+            analysisEnabled = !showManualEntry && !pickerOpen && !readingPhoto && lastScannedReceipt == null,
             onDecoded = { payload ->
-              if (!showManualEntry && !pickerOpen && !readingPhoto && !isProcessing && lastScannedReceipt == null) reviewDecoded(payload)
+              if (!showManualEntry && !pickerOpen && !readingPhoto && lastScannedReceipt == null) reviewDecoded(payload)
             },
             onCameraAvailabilityChanged = { cameraActive = it },
             onTorchAvailabilityChanged = { hasTorch = it },
@@ -399,16 +429,7 @@ fun ScanScreen(
             .padding(24.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          if (isProcessing) {
-            CircularProgressIndicator(color = colors.cyanNeon)
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-              text = "Validando chave fiscal e prevenindo duplicidade...",
-              style = MaterialTheme.typography.labelLarge,
-              color = Color.White,
-              textAlign = TextAlign.Center,
-            )
-          } else if (!hasCameraPermission) {
+          if (!hasCameraPermission) {
             Icon(
               imageVector = Icons.Filled.CameraAlt,
               contentDescription = null,
@@ -474,7 +495,7 @@ fun ScanScreen(
               scanMessage = "Não foi possível abrir o seletor de imagens."
             }
           },
-          enabled = !readingPhoto && !pickerOpen && !isProcessing,
+          enabled = !readingPhoto && !pickerOpen,
           modifier = Modifier
             .weight(1f)
             .height(50.dp)
@@ -491,7 +512,7 @@ fun ScanScreen(
             showManualEntry = !showManualEntry
             scanMessage = null
           },
-          enabled = !readingPhoto && !isProcessing,
+          enabled = !readingPhoto,
           modifier = Modifier
             .weight(1f)
             .height(50.dp)
@@ -533,26 +554,6 @@ fun ScanScreen(
           )
 
           Spacer(modifier = Modifier.height(8.dp))
-          OutlinedTextField(
-            value = extractedCents?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString().replace('.', ',') } ?: manualPurchaseReais,
-            readOnly = extractedCents != null,
-            onValueChange = { manualPurchaseReais = it },
-            label = { Text("Valor total da nota (R$)") },
-            placeholder = { Text("Ex: 185,40") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier
-              .fillMaxWidth()
-              .bringIntoViewRequester(amountLocation)
-              .onGloballyPositioned {
-                if (moveToAmount) {
-                  moveToAmount = false
-                  scope.launch { amountLocation.bringIntoView() }
-                }
-              }
-              .testTag("scan_manual_amount_input"),
-            singleLine = true,
-          )
-
           liveParsePreview?.let { parsed ->
             Spacer(modifier = Modifier.height(10.dp))
             when (parsed) {
@@ -612,18 +613,8 @@ fun ScanScreen(
           }
 
           Spacer(modifier = Modifier.height(12.dp))
-          Text("Ao enviar, a chave e o valor informado seguem para conferência privada. O crédito depende do total confirmado.", color = colors.textSecondary)
-          Button(
-            onClick = {
-              runParsedSubmission(manualPayloadOrKey, extractedCents ?: enteredCents)
-            },
-            enabled = liveParsePreview is FiscalParseResult.Valid && (extractedCents ?: enteredCents) != null && !isProcessing && !readingPhoto,
-            modifier = Modifier
-              .fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("scan_manual_submit_btn"),
-          ) {
-            Text("Enviar para conferência")
+          Button(onClick = { reviewDecoded(manualPayloadOrKey) }, enabled = liveParsePreview is FiscalParseResult.Valid) {
+            Text("Continuar para foto")
           }
         }
       }

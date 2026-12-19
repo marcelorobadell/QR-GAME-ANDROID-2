@@ -19,3 +19,8 @@ BEGIN SELECT RAISE(ABORT, 'approved fiscal award is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS retain_fiscal_award BEFORE DELETE ON fiscal_claims
 WHEN OLD.confirmed_cents IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'approved fiscal award is retained'); END;
+
+CREATE TABLE IF NOT EXISTS fiscal_push (
+  claim_id TEXT PRIMARY KEY REFERENCES fiscal_claims(claim_id) ON DELETE CASCADE,
+  token TEXT NOT NULL
+);

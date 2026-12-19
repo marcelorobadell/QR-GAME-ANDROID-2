@@ -151,6 +151,9 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
             repository.setActiveAccountId(null)
           } else {
             repository.setActiveAccountId(initialActiveId)
+            for (row in container.database.receiptDao().pendingReviews(initialActiveId)) {
+              com.example.data.local.FiscalReviewWorker.schedule(getApplication(), row, false)
+            }
           }
         }
         _hasRegisteredAccount.value = repository.hasAnyRegisteredAccount()
@@ -529,26 +532,21 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun submitFiscalScan(
-    rawPayloadOrKey: String,
-    merchantNameOverride: String? = null,
-    purchaseCentsOverride: Long? = null,
-  ) {
+  fun submitPhotographedReceipt(key: String, cents: Long, onQueued: () -> Unit) {
     launchSafe {
       localAuthStore.touchActivity()
-      when (val outcome = repository.submitFiscalScan(rawPayloadOrKey, merchantNameOverride, purchaseCentsOverride)) {
-        is FiscalScanOutcome.Accepted -> {
-          _lastScannedReceipt.value = outcome.receipt
-        }
-        is FiscalScanOutcome.Pending -> _feedbackMessage.value = outcome.message
-        is FiscalScanOutcome.Duplicate -> {
-          _feedbackMessage.value = outcome.reason
-        }
-        is FiscalScanOutcome.Invalid -> {
-          _feedbackMessage.value = outcome.reason
-        }
-      }
+      val (row, first) = repository.queueReceipt(key, cents)
+      com.example.data.local.FiscalReviewWorker.schedule(getApplication(), row, !first)
+      _feedbackMessage.value = "Nota enviada para análise. Se aprovada, será creditada em breve."
+      adMobRuntime.recordUserAction()
+      onQueued()
     }
+  }
+
+  fun recordAdNavigation() = adMobRuntime.recordUserAction()
+
+  fun showReceiptInterstitial(activity: Activity) {
+    if (rewardedAdJob?.isActive != true && adsConsentJob?.isActive != true) adMobRuntime.showAtBreak(activity)
   }
 
   fun clearLastScannedReceipt() {
@@ -612,6 +610,7 @@ class QrCashViewModel(application: Application) : AndroidViewModel(application) 
       try {
         val status = adMobRuntime.refreshConsent(activity)
         adMobCoordinator.updateSdkConsent(status.ready, status.privacyOptionsRequired)
+        if (status.ready) adMobRuntime.preloadInterstitial()
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {

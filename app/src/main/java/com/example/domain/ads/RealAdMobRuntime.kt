@@ -1,5 +1,7 @@
 package com.example.domain.ads
 
+import com.google.android.libraries.ads.mobile.sdk.interstitial.InterstitialAd
+import com.google.android.libraries.ads.mobile.sdk.interstitial.InterstitialAdEventCallback
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -145,6 +147,49 @@ class RealAdMobRuntime(context: Context) {
     val ready = withTimeoutOrNull(40_000L) { pending.await() } == true
     if (!ready && pending.isCompleted) initialization = null
     return ready
+  }
+
+  private var interstitial: InterstitialAd? = null
+  private var loadedAt = 0L
+  private var loading = false
+  private val limits = appContext.getSharedPreferences("interstitial_frequency", Context.MODE_PRIVATE)
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+  fun preloadInterstitial() {
+    val unit = BuildConfig.ADMOB_INTERSTITIAL_ID
+    if (interstitial != null || loading || unit.isBlank() || !consentAllowed || !consent.canRequestAds()) return
+    loading = true
+    InterstitialAd.load(AdRequest.Builder(unit).build(), object : AdLoadCallback<InterstitialAd> {
+      override fun onAdLoaded(ad: InterstitialAd) {
+        main.post { loading = false; interstitial = ad; loadedAt = android.os.SystemClock.elapsedRealtime() }
+      }
+      override fun onAdFailedToLoad(adError: LoadAdError) { main.post { loading = false } }
+    })
+  }
+
+  private var actionsSinceAd = 0
+  fun recordUserAction() { actionsSinceAd = (actionsSinceAd + 1).coerceAtMost(2) }
+
+  fun showAtBreak(activity: Activity) {
+    if (!activity.isUsableForAds() || !consentAllowed || !consent.canRequestAds()) return
+    val now = System.currentTimeMillis()
+    if (actionsSinceAd < 2 || now - limits.getLong("last", 0L) < 300_000L) return
+    val ad = interstitial ?: run { preloadInterstitial(); return }
+    interstitial = null
+    if (android.os.SystemClock.elapsedRealtime() - loadedAt >= 3_600_000L) {
+      ad.destroy()
+      preloadInterstitial()
+      return
+    }
+    ad.adEventCallback = object : InterstitialAdEventCallback {
+      override fun onAdDismissedFullScreenContent() { main.post { ad.destroy(); preloadInterstitial() } }
+      override fun onAdFailedToShowFullScreenContent(fullScreenContentError: FullScreenContentError) {
+        main.post { ad.destroy(); preloadInterstitial() }
+      }
+    }
+    actionsSinceAd = 0
+    limits.edit().putLong("last", now).apply()
+    runCatching { ad.show(activity) }.onFailure { ad.destroy() }
   }
 
   /** The only success path is the SDK's earned-reward callback, followed by dismissal. */

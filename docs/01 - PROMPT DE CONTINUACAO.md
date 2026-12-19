@@ -1,5 +1,12 @@
 # 01 — Prompt de Continuação (Handover Técnico)
 
+## 19/12/2026 — Foto da nota e resultado automático
+
+Fluxo atualizado para QR, foto inteira, total lido e envio. A consulta é agendada sem releitura, com notificação do crédito ou da duplicidade. Ao abrir o aviso, o histórico aparece primeiro. Anúncios de teste dependem de consentimento, disponibilidade e intervalo. A primeira consulta tem atraso sorteado de 60 a 300 segundos; a decisão oficial e o Android podem demorar mais.
+
+Passaram localmente os 51 testes do Worker e o teste de unicidade no SQLite. O CI reaproveita os resultados anteriores do scanner e cobre OCR de valores e ciclo fiscal. A validação no aparelho e a integração D1/FCM dependem de staging configurado. Ver cloudflare-worker/fiscal/README.md.
+
+
 ## 19/12/2026 — Scanner e conferência do valor
 
 Removidos os exemplos de R$ 246 e a liberação pelo total declarado. Câmera e importação preservam a leitura já testada. A solicitação permanece pendente até a aprovação privada, com um único registro aprovado por chave na base de homologação. O crédito usa o total conferido.

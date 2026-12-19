@@ -81,11 +81,17 @@ import com.example.ui.theme.QrCashTheme
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+  private val openReceipt = androidx.compose.runtime.mutableStateOf(false)
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    if (intent.action == "com.example.OPEN_RECEIPTS") openReceipt.value = true
+  }
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    openReceipt.value = savedInstanceState == null && intent.action == "com.example.OPEN_RECEIPTS"
     enableEdgeToEdge()
     setContent {
-      QrCashAppRoot()
+      QrCashAppRoot(receiptRequested = openReceipt.value, onReceiptOpened = { openReceipt.value = false })
     }
   }
 }
@@ -101,7 +107,7 @@ object AppRouteGatePolicy {
 }
 
 @Composable
-fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
+fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel(), receiptRequested: Boolean = false, onReceiptOpened: () -> Unit = {}) {
   val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
   val preferences by viewModel.preferences.collectAsStateWithLifecycle()
   val authSession by viewModel.authSession.collectAsStateWithLifecycle()
@@ -238,7 +244,21 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
 
   val showPrimaryChrome = currentRoute in AppRouteGatePolicy.primaryNavRoutes && authSession.isReadyAndUnlocked
 
+  val fromNotification = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+  LaunchedEffect(receiptRequested, currentRoute, authSession.isReadyAndUnlocked) {
+    if (receiptRequested && authSession.isReadyAndUnlocked && currentRoute !in AppRouteGatePolicy.publicRoutes) {
+      navController.navigate("history") { launchSingleTop = true }
+      viewModel.recordAdNavigation()
+      fromNotification.value = true
+      onReceiptOpened()
+    }
+  }
   fun navigateBackSafely() {
+    if (fromNotification.value && currentRoute == "history") {
+      viewModel.recordAdNavigation()
+      fromNotification.value = false
+      adActivity?.let(viewModel::showReceiptInterstitial)
+    }
     if (navController.previousBackStackEntry != null) {
       navController.popBackStack()
     }
@@ -249,6 +269,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
       navController.navigate("auth") { launchSingleTop = true }
       return
     }
+    viewModel.recordAdNavigation()
     viewModel.touchUserActivity()
     navController.navigate(route) {
       launchSingleTop = true
@@ -378,7 +399,14 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                     reducedMotion = preferences.reducedMotion,
                     hapticsEnabled = preferences.hapticsEnabled,
                     lastScannedReceipt = lastScannedReceipt,
-                    onSubmitFiscalPayload = viewModel::submitFiscalScan,
+                    onSubmitFiscalPayload = { key, _, cents ->
+                      if (cents != null) viewModel.submitPhotographedReceipt(key, cents) {
+                        if (navController.currentDestination?.route == "scan") {
+                          navigateSingleTop("history")
+                          adActivity?.let(viewModel::showReceiptInterstitial)
+                        }
+                      }
+                    },
                     onDismissReward = viewModel::clearLastScannedReceipt,
                     onNavigateWallet = { navigateSingleTop("wallet") },
                     contentPadding = innerPadding,
@@ -411,6 +439,7 @@ fun QrCashAppRoot(viewModel: QrCashViewModel = viewModel()) {
                 }
 
                 composable("history") {
+                  BackHandler(enabled = fromNotification.value) { navigateBackSafely() }
                   HistoryScreen(
                     ecosystem = ecosystem,
                     onBack = ::navigateBackSafely,

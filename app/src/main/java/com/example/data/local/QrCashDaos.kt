@@ -54,6 +54,15 @@ interface LocalWalletDao {
 
 @Dao
 interface LocalReceiptDao {
+  @Query("SELECT * FROM local_receipts WHERE id=:id AND statusName='PENDING'")
+  suspend fun pendingById(id: String): LocalReceiptEntity?
+
+  @Query("SELECT * FROM local_receipts WHERE id=:id AND accountId=:owner")
+  suspend fun findSubmission(owner: String, id: String): LocalReceiptEntity?
+
+  @Query("SELECT * FROM local_receipts WHERE accountId=:owner AND statusName='PENDING'")
+  suspend fun pendingReviews(owner: String): List<LocalReceiptEntity>
+
   @Query("SELECT * FROM local_receipts WHERE accountId=:accountId AND accessKeyHash=:hash")
   suspend fun byHash(accountId: String, hash: String): LocalReceiptEntity?
 

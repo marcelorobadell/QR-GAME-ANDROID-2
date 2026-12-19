@@ -827,6 +827,33 @@ class LocalEcosystemRepository(
     }
   }
 
+  private suspend fun reserveFiscal(accountId: String, parsed: ParsedFiscalKey, cents: Long, nowMs: Long) = database.withTransaction {
+    val dao = database.receiptDao()
+    val previous = dao.byHash(accountId, parsed.accessKeyHash)
+    if (previous != null) previous to false else {
+      val receipt = LocalReceiptEntity(
+        id = "rcp-${UUID.randomUUID()}", accountId = accountId, accessKey = protectFiscalKey(parsed.accessKey),
+        accessKeyHash = parsed.accessKeyHash, merchantName = "Nota ${parsed.model.label}", merchantCategory = "",
+        uf = parsed.ufSigla, purchaseAmountCents = cents, issuedAtLabel = formatNowLabel(nowMs),
+        qrCoinAwarded = 0L, statusName = ReceiptStatus.PENDING.name, createdAtEpochMs = nowMs,
+      )
+      dao.insert(receipt)
+      receipt to true
+    }
+  }
+
+  suspend fun queueReceipt(key: String, cents: Long): Pair<LocalReceiptEntity, Boolean> {
+    val account = requireNotNull(activeAccountId.value)
+    val parsed = (NfeQrParser.parse(key) as? FiscalParseResult.Valid)?.data ?: error("Nota inválida.")
+    require(cents in 1L..10_000_000_000L)
+    return reserveFiscal(account, parsed, cents, nowEpochMsProvider())
+  }
+
+  suspend fun processQueued(receipt: LocalReceiptEntity): FiscalScanOutcome {
+    val key = revealFiscalKey(receipt.accessKey, receipt.accessKeyHash) ?: return FiscalScanOutcome.Invalid("Chave indisponível.")
+    return withContext(Dispatchers.IO) { settleFiscal(receipt.accountId, key, null, receipt.purchaseAmountCents) }
+  }
+
   suspend fun submitFiscalScan(
     rawPayloadOrKey: String,
     merchantNameOverride: String? = null,
@@ -834,6 +861,11 @@ class LocalEcosystemRepository(
   ): FiscalScanOutcome = withContext(Dispatchers.IO) {
     val accountId = activeAccountId.value
       ?: return@withContext FiscalScanOutcome.Invalid("Autentique sua conta antes de registrar notas fiscais.")
+    settleFiscal(accountId, rawPayloadOrKey, merchantNameOverride, purchaseCentsOverride)
+  }
+
+  private suspend fun settleFiscal(accountId: String, rawPayloadOrKey: String, merchantNameOverride: String?,
+    purchaseCentsOverride: Long?): FiscalScanOutcome = withContext(Dispatchers.IO) {
     val parsedResult = NfeQrParser.parse(rawPayloadOrKey)
     if (parsedResult is FiscalParseResult.Invalid) {
       return@withContext FiscalScanOutcome.Invalid(parsedResult.reason)
@@ -846,20 +878,13 @@ class LocalEcosystemRepository(
     val account = database.accountDao().getById(accountId) ?: return@withContext FiscalScanOutcome.Invalid("Conta indisponível.")
     val nowMs = nowEpochMsProvider()
     val receiptDao = database.receiptDao()
-    val candidate = database.withTransaction {
-      receiptDao.byHash(accountId, parsed.accessKeyHash) ?: LocalReceiptEntity(
-        id = "rcp-${UUID.randomUUID()}", accountId = accountId, accessKey = protectFiscalKey(parsed.accessKey),
-        accessKeyHash = parsed.accessKeyHash, merchantName = "Nota ${parsed.model.label}", merchantCategory = "",
-        uf = parsed.ufSigla, purchaseAmountCents = claimed, issuedAtLabel = formatNowLabel(nowMs),
-        qrCoinAwarded = 0L, statusName = ReceiptStatus.PENDING.name, createdAtEpochMs = nowMs,
-      ).also { receiptDao.insert(it) }
-    }
+    val candidate = reserveFiscal(accountId, parsed, claimed, nowMs).first
     if (candidate.statusName != ReceiptStatus.PENDING.name) return@withContext FiscalScanOutcome.Duplicate("Nota já registrada.")
     val review = fiscalReviewer(account.referralId, account.remoteKeyAlias.orEmpty(), candidate.id,
       parsed.accessKey, candidate.purchaseAmountCents)
     val effectiveCents = when (review) {
-      FiscalReview.Pending -> return@withContext FiscalScanOutcome.Pending("Nota em conferência, sem crédito. Leia novamente para consultar.")
-      FiscalReview.Offline -> return@withContext FiscalScanOutcome.Pending("Nota salva no aparelho, sem crédito. Leia novamente para tentar a conferência.")
+      FiscalReview.Pending -> return@withContext FiscalScanOutcome.Pending("Nota em análise. O resultado será atualizado automaticamente.")
+      FiscalReview.Offline -> return@withContext FiscalScanOutcome.Pending("Nota na fila. O envio será retomado automaticamente.")
       FiscalReview.Duplicate -> {
         val reason = "Esta nota já recebeu aprovação em outra solicitação."
         database.withTransaction {
