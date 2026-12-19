@@ -214,3 +214,9 @@ Sobre o APK do commit `47b865d8`, o proprietário solicitou o rótulo **Senha**,
 ### Resultado da segunda revisão — 18/12/2026
 
 A [execução 50351669050](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50351669050) aprovou o commit `3264bdd6`. O relatório Gradle registra três testes executados, todos aprovados: cadastro, abertura e cancelamento da opção de foto, e persistência e exclusão da foto por conta. A instalação e a seleção pela galeria no aparelho continuam pendentes.
+
+### 19/12/2026 — Scanner de QR fiscal
+
+Base de QA `55f68c5`. Câmera e galeria agora alimentam o mesmo leitor QR embarcado. Ao reconhecer uma nota, o app abre a conferência antes de registrá-la. A entrada manual permanece disponível. Para NFC-e, o parâmetro de ambiente não fornece o valor da compra; pedir o total quando ele não estiver disponível. A lógica de registro, recompensa e duplicidade existente foi reutilizada.
+
+A foto fornecida e a captura do visor foram decodificadas novamente com ZXing-C++ fora do aplicativo e produziram a mesma URL. A versão Java embarcada é validada pelo CI com dados sintéticos. Os anexos reais não integram o repositório. Após o aviso do proprietário, conferir os testes e o novo APK de homologação. Pendentes os testes físicos de proporção, leitura ao vivo, galeria e retorno do segundo plano. Detalhes e referências no documento 31.

@@ -2,7 +2,14 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import com.example.domain.fiscal.FiscalQrDecoder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,6 +79,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -97,6 +107,7 @@ import com.example.ui.theme.QrCashThemeTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ScanScreen(
   reducedMotion: Boolean,
@@ -117,14 +128,22 @@ fun ScanScreen(
       ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
     )
   }
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+  }
   var cameraActive by remember { mutableStateOf(false) }
   var torchEnabled by remember { mutableStateOf(false) }
   var autoFocusEnabled by remember { mutableStateOf(true) }
-  var showManualEntry by remember { mutableStateOf(false) }
-  var manualPayloadOrKey by remember { mutableStateOf("") }
-  var manualPurchaseReais by remember { mutableStateOf(if (com.example.BuildConfig.DEBUG) "185,40" else "") }
+  var showManualEntry by rememberSaveable { mutableStateOf(false) }
+  var manualPayloadOrKey by rememberSaveable { mutableStateOf("") }
+  var manualPurchaseReais by rememberSaveable { mutableStateOf("") }
   var isProcessing by remember { mutableStateOf(false) }
-  var pickedImageUri by remember { mutableStateOf<Uri?>(null) }
+  var pickerOpen by rememberSaveable { mutableStateOf(false) }
+  var readingPhoto by remember { mutableStateOf(false) }
+  var scanMessage by rememberSaveable { mutableStateOf<String?>(null) }
+  var moveToAmount by remember { mutableStateOf(false) }
+  var hasTorch by remember { mutableStateOf(false) }
+  val amountLocation = remember { BringIntoViewRequester() }
   var demoCounter by remember { mutableIntStateOf(1) }
 
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -133,16 +152,63 @@ fun ScanScreen(
     hasCameraPermission = granted
   }
 
-  val photoPickerLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
+  fun reviewDecoded(payload: String) {
+    when (val result = NfeQrParser.parse(payload)) {
+      is FiscalParseResult.Invalid -> scanMessage = "QR lido. ${result.reason}"
+      is FiscalParseResult.Valid -> {
+        manualPayloadOrKey = payload
+        manualPurchaseReais = ""
+        showManualEntry = true
+        moveToAmount = true
+        scanMessage = if (result.data.extractedAmountCents == null) {
+          "QR lido. Informe o total da nota para confirmar."
+        } else {
+          "QR lido. Confira o valor e confirme."
+        }
+      }
+    }
+  }
+
+  val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    pickerOpen = false
     if (uri != null) {
-      pickedImageUri = uri
+      readingPhoto = true
+      showManualEntry = false
+      manualPayloadOrKey = ""
+      manualPurchaseReais = ""
+      scanMessage = null
+      scope.launch {
+        try {
+          val payload = withContext(Dispatchers.IO) { FiscalQrDecoder.decodePhoto(context.contentResolver, uri) }
+          if (payload == null) scanMessage = "Nenhum QR encontrado. Selecione uma foto mais próxima e nítida."
+          else reviewDecoded(payload)
+        } catch (error: CancellationException) {
+          throw error
+        } catch (_: Exception) {
+          scanMessage = "Não foi possível abrir esta imagem. Selecione outra foto."
+        } finally {
+          readingPhoto = false
+        }
+      }
     }
   }
 
   val liveParsePreview = remember(manualPayloadOrKey) {
     if (manualPayloadOrKey.isBlank()) null else NfeQrParser.parse(manualPayloadOrKey)
+  }
+  val extractedCents = (liveParsePreview as? FiscalParseResult.Valid)?.data?.extractedAmountCents
+  val enteredCents = remember(manualPurchaseReais) {
+    runCatching {
+      manualPurchaseReais.trim().replace(",", ".").toBigDecimal().movePointRight(2).longValueExact()
+    }.getOrNull()?.takeIf { it > 0L }
+  }
+  LaunchedEffect(lastScannedReceipt) {
+    if (lastScannedReceipt != null) {
+      showManualEntry = false
+      manualPayloadOrKey = ""
+      manualPurchaseReais = ""
+      scanMessage = null
+    }
   }
 
   val infinite = rememberInfiniteTransition(label = "scanner_laser")
@@ -166,8 +232,8 @@ fun ScanScreen(
 
   fun runSampleValidScan() {
     if (isProcessing) return
+    isProcessing = true
     scope.launch {
-      isProcessing = true
       delay(450)
       isProcessing = false
       if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -179,8 +245,8 @@ fun ScanScreen(
 
   fun runParsedSubmission(rawPayload: String, amountCents: Long?) {
     if (isProcessing) return
+    isProcessing = true
     scope.launch {
-      isProcessing = true
       delay(450)
       isProcessing = false
       if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -209,7 +275,7 @@ fun ScanScreen(
           color = colors.textPrimary,
         )
         Text(
-          text = "Câmera ao vivo (Camera2) e validação estrutural NFC-e / CF-e",
+          text = "Aponte a câmera para o QR da NFC-e ou do CF-e.",
           style = MaterialTheme.typography.bodyMedium,
           color = colors.textSecondary,
         )
@@ -231,7 +297,12 @@ fun ScanScreen(
           CameraScannerPreview(
             torchEnabled = torchEnabled,
             autoFocusEnabled = autoFocusEnabled,
+            analysisEnabled = !showManualEntry && !pickerOpen && !readingPhoto && !isProcessing && lastScannedReceipt == null,
+            onDecoded = { payload ->
+              if (!showManualEntry && !pickerOpen && !readingPhoto && !isProcessing && lastScannedReceipt == null) reviewDecoded(payload)
+            },
             onCameraAvailabilityChanged = { cameraActive = it },
+            onTorchAvailabilityChanged = { hasTorch = it },
             modifier = Modifier.fillMaxSize(),
           )
           Box(
@@ -299,7 +370,7 @@ fun ScanScreen(
           ) {
             Text(
               text = when {
-                hasCameraPermission && cameraActive -> if (autoFocusEnabled) "CÂMERA AO VIVO • AF" else "CÂMERA AO VIVO • MF"
+                hasCameraPermission && cameraActive -> if (autoFocusEnabled) "CÂMERA AO VIVO • AF" else "CÂMERA AO VIVO • AF DESL."
                 hasCameraPermission -> "CÂMERA INDISPONÍVEL"
                 else -> "PERMISSÃO DE CÂMERA"
               },
@@ -328,6 +399,7 @@ fun ScanScreen(
             }
             IconButton(
               onClick = { torchEnabled = !torchEnabled },
+              enabled = hasTorch,
               modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .clip(CircleShape)
@@ -384,14 +456,7 @@ fun ScanScreen(
               Text("Ativar Câmera")
             }
           } else {
-            if (pickedImageUri != null) {
-              Text(
-                text = "Imagem selecionada via Photo Picker\n(decodificação automática de pixels aguarda ML Kit)",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFD6E0FF),
-                textAlign = TextAlign.Center,
-              )
-            } else if (!cameraActive) {
+            if (!cameraActive) {
               Icon(
                 imageVector = Icons.Filled.QrCodeScanner,
                 contentDescription = null,
@@ -408,6 +473,11 @@ fun ScanScreen(
             }
           }
         }
+      }
+
+      if (readingPhoto || scanMessage != null) {
+        Text(if (readingPhoto) "Lendo o QR da imagem…" else scanMessage.orEmpty(),
+          color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
       }
 
       if (com.example.BuildConfig.DEBUG) Button(
@@ -438,12 +508,17 @@ fun ScanScreen(
       ) {
         OutlinedButton(
           onClick = {
+            pickerOpen = true
             runCatching {
               photoPickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
               )
+            }.onFailure {
+              pickerOpen = false
+              scanMessage = "Não foi possível abrir o seletor de imagens."
             }
           },
+          enabled = !readingPhoto && !pickerOpen && !isProcessing,
           modifier = Modifier
             .weight(1f)
             .height(50.dp)
@@ -456,7 +531,11 @@ fun ScanScreen(
         }
 
         OutlinedButton(
-          onClick = { showManualEntry = !showManualEntry },
+          onClick = {
+            showManualEntry = !showManualEntry
+            scanMessage = null
+          },
+          enabled = !readingPhoto && !isProcessing,
           modifier = Modifier
             .weight(1f)
             .height(50.dp)
@@ -506,13 +585,21 @@ fun ScanScreen(
 
           Spacer(modifier = Modifier.height(8.dp))
           OutlinedTextField(
-            value = manualPurchaseReais,
+            value = extractedCents?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString().replace('.', ',') } ?: manualPurchaseReais,
+            readOnly = extractedCents != null,
             onValueChange = { manualPurchaseReais = it },
-            label = { Text("Valor estimado da compra (R$)") },
+            label = { Text("Valor total da nota (R$)") },
             placeholder = { Text("Ex: 185,40") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier
               .fillMaxWidth()
+              .bringIntoViewRequester(amountLocation)
+              .onGloballyPositioned {
+                if (moveToAmount) {
+                  moveToAmount = false
+                  scope.launch { amountLocation.bringIntoView() }
+                }
+              }
               .testTag("scan_manual_amount_input"),
             singleLine = true,
           )
@@ -578,13 +665,9 @@ fun ScanScreen(
           Spacer(modifier = Modifier.height(12.dp))
           Button(
             onClick = {
-              val cents = runCatching {
-                manualPurchaseReais.trim().replace(",", ".").toBigDecimal()
-                  .multiply(java.math.BigDecimal(100)).longValueExact()
-              }.getOrNull()?.takeIf { it > 0L }
-              runParsedSubmission(manualPayloadOrKey, cents)
+              runParsedSubmission(manualPayloadOrKey, extractedCents ?: enteredCents)
             },
-            enabled = liveParsePreview is FiscalParseResult.Valid && !isProcessing,
+            enabled = liveParsePreview is FiscalParseResult.Valid && (extractedCents ?: enteredCents) != null && !isProcessing && !readingPhoto,
             modifier = Modifier
               .fillMaxWidth()
               .minimumInteractiveComponentSize()

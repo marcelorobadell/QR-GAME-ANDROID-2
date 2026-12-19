@@ -232,3 +232,19 @@ A [execução 50338669636](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/
 ### Resultado da segunda revisão — 18/12/2026
 
 A [execução 50351669050](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50351669050) aprovou o commit `3264bdd6`. O relatório Gradle registra três testes executados, todos aprovados: cadastro, abertura e cancelamento da opção de foto, e persistência e exclusão da foto por conta. A instalação e a seleção pela galeria no aparelho continuam pendentes. O CI verificou a assinatura debug e o alinhamento. O ZIP baixado corresponde ao digest do GitHub. APK `QR-Game-Correcoes-QA-R2.apk`, 30.283.140 bytes, SHA-256 `b43af46acb24cbd19cc58e1989761e9133ef1910ee341241b61efdda6eca9505`.
+
+### 19/12/2026 — Leitura de QR por câmera e foto
+
+| Alteração | Comportamento e validação |
+| --- | --- |
+| Visor | CameraX 1.5.0 já constava no catálogo do projeto. O PreviewView aplica FILL_CENTER e acompanha o ciclo de vida. A câmera traseira tem preferência. A interface usa o estado do fluxo de vídeo e a disponibilidade da lanterna. O controle de foco foi mantido. |
+| Quadros ao vivo | ImageAnalysis mantém o último quadro, com um único executor e limite de frequência de análise. O leitor considera recorte e espaçamento real do plano Y. Cada ImageProxy é liberado no finally. Um QR mantido no visor não dispara confirmações a cada quadro. |
+| Galeria | O Photo Picker existente entrega a URI para decodificação fora da thread da interface. A imagem tem resolução de leitura limitada. Cancelar a seleção preserva o formulário. Há mensagens para falha de abertura, ausência de QR e rejeição fiscal. |
+| Tratamento da nota | ZXing Core 3.5.4 vem no APK. Câmera e galeria aproveitam o mesmo parser e formulário. Não há serviço de decodificação, chave de API, upload da nota ou abertura da URL. O total começa vazio quando não está no conteúdo. O usuário confirma o registro. |
+| Valor e duplicidade | A extração do total em posição fixa aplica-se apenas ao payload de CF-e SAT modelo 59. As URLs NFC-e não alimentam esse campo com o ambiente da emissão. O repositório mantém verificação por chave e conta na transação existente. |
+
+**Evidência local.** ZXing-C++ leu a foto do cupom e a captura do visor recebidas na auditoria, com conteúdo idêntico (NFC-e v2, ambiente 1). Foi conferida a correspondência da base com a branch e foram validados o diff e a seleção de testes do workflow.
+
+**Testes desta revisão.** O CI seleciona o parser fiscal (incluindo NFC-e nos ambientes 1 e 2 e valor explícito de SAT), o leitor Java (quadro girado com padding e recorte, JPEG e imagem vazia) e o teste de persistência que rejeita NFC-e sem total, registra a URL confirmada e reconhece a chave digitada como duplicada. Resultados anteriores das áreas preservadas: [QA da interface](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50338669636) e [segunda revisão](https://github.com/marcelorobadell/QR-GAME-ANDROID-2/actions/runs/50351669050). Pendentes o resultado do novo CI e a homologação física no Android. Verificar retrato e paisagem, foco, lanterna, foto da galeria com e sem permissão da câmera, retomada, valor da nota e segunda leitura sem crédito extra.
+
+**Fontes oficiais.** [Análise e descarte de quadros no CameraX](https://developer.android.com/media/camera/camerax/analyze), [escala e recorte do PreviewView](https://developer.android.com/reference/androidx/camera/view/PreviewView.ScaleType), [Photo Picker](https://developer.android.com/training/data-storage/shared/photo-picker), [release do ZXing](https://github.com/zxing/zxing/releases/tag/zxing-3.5.4) e [manual do DANFE NFC-e, parâmetros do QR v2](https://www.nfe.fazenda.gov.br/PORTAl/exibirArquivo.aspx?AspxAutoDetectCookieSupport=1&conteudo=Dw3K4SSf2zg%3D#page=28).

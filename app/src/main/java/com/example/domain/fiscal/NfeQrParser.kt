@@ -97,7 +97,7 @@ object NfeQrParser {
 
     val series = key.substring(22, 25)
     val docNumber = key.substring(25, 34)
-    val satAmountCents = extractSatAmountCents(trimmed)
+    val satAmountCents = if (model == FiscalDocumentModel.CFE_SAT && !isUrl) extractSatAmountCents(trimmed) else null
     val sourceFormat = when {
       isUrl -> "URL QR Code NFC-e"
       trimmed.contains("|") -> "Payload CF-e / QR Pipe"
@@ -163,7 +163,7 @@ object NfeQrParser {
   private fun extractSatAmountCents(payload: String): Long? {
     if (!payload.contains("|")) return null
     val parts = payload.split("|")
-    if (parts.size >= 3 && parts[0].filter(Char::isDigit).length == 44) {
+    if (parts.size >= 3 && key44Regex.matches(parts[0].trim())) {
       val rawAmount = parts[2].trim().replace(',', '.')
       val bd = rawAmount.toBigDecimalOrNull() ?: return null
       if (bd > BigDecimal.ZERO) {

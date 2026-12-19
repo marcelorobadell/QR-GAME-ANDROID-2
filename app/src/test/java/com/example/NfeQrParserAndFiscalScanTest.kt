@@ -45,6 +45,16 @@ class NfeQrParserAndFiscalScanTest {
   }
 
   @Test
+  fun `NFC-e environment is never used as the purchase amount`() {
+    for (version in listOf(2, 3)) for (environment in listOf(1, 2)) {
+      val query = "$validNfceKey|$version|$environment" + if (version == 2) "|1|ABCD" else ""
+      val parsed = (NfeQrParser.parse("https://example.invalid/nfce?p=$query") as FiscalParseResult.Valid).data
+      assertEquals(validNfceKey, parsed.accessKey)
+      org.junit.Assert.assertNull(parsed.extractedAmountCents)
+    }
+  }
+
+  @Test
   fun `invalid check digit CNPJ or non-retail model is rejected`() {
     val badDv = validNfcePrefix43 + ((NfeQrParser.computeModulo11Dv(validNfcePrefix43) + 1) % 10)
     assertTrue(NfeQrParser.parse(badDv) is FiscalParseResult.Invalid)

@@ -194,7 +194,9 @@ class StartupMigrationAndCrashAuditTest {
         // R$ 500,00 -> 50_000 cents -> 2% cashback * 100 = 100_000 QR-COIN + bônus/conversão
         val key1 = validNfceKey("3001")
         val key2 = validNfceKey("3002")
-        val scan1 = repo1.submitFiscalScan(key1, purchaseCentsOverride = 500_000L)
+        val scannedUrl = "https://example.invalid/nfce?p=$key1|2|1|1|TEST"
+        assertTrue(repo1.submitFiscalScan(scannedUrl) is FiscalScanOutcome.Invalid)
+        val scan1 = repo1.submitFiscalScan(scannedUrl, purchaseCentsOverride = 500_000L)
         assertTrue(scan1 is FiscalScanOutcome.Accepted)
         val dupScan = repo1.submitFiscalScan(key1, purchaseCentsOverride = 500_000L)
         assertTrue(dupScan is FiscalScanOutcome.Duplicate)
